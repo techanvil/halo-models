@@ -1,0 +1,75 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // Local Qwen4-35B-A3B served by `halo up qwen4` (halo-models)
+  "model": "local/qwen4-35b",
+  // Web search: connect the Exa key with /connect or EXA_API_KEY; never put it in this file
+  "websearch": { "provider": "exa" },
+  "providers": {
+    "local": {
+      "name": "Local Qwen4 (Strix Halo)",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8080/v1",
+        // cold prefill of a full 131k context takes ~100 s; allow headroom
+        "headerTimeout": 600000
+      },
+      "models": {
+        "qwen4-35b": {
+          "modelID": "qwen4-35b-a3b",
+          "name": "Qwen4 35B-A3B (local)",
+          "capabilities": {
+            "tools": true,
+            "freeform": [],
+            "input": ["text", "image"],
+            "output": ["text"],
+            // the chat template knows off/low/high/xhigh (default high); see variants below
+            "reasoning": { "supported": true }
+          },
+          // Default to low thinking: same accuracy as high in testing, ~3x fewer tokens, much faster.
+          // Selecting a variant (#none/#low/#high/#xhigh) overrides this.
+          "body": { "reasoning_effort": "low" },
+          "variants": [
+            { "id": "none", "body": { "reasoning_effort": "none" } },
+            { "id": "low", "body": { "reasoning_effort": "low" } },
+            { "id": "high", "body": { "reasoning_effort": "high" } },
+            { "id": "xhigh", "body": { "reasoning_effort": "xhigh" } }
+          ],
+          "compatibility": {
+            "reasoningField": "reasoning_content",
+            "maxTokensField": "max_tokens"
+          },
+          "limit": {
+            "context": 131072,
+            "output": 32768
+          }
+        },
+        // Slower, stronger model for hard problems: needs `halo switch flash-next`
+        "flash-next": {
+          "modelID": "qwen3.8-flash-next",
+          "name": "Qwen3.8 Flash-Next (local, hard problems)",
+          "capabilities": {
+            "tools": true,
+            "freeform": [],
+            "input": ["text", "image"],
+            "output": ["text"],
+            "reasoning": { "supported": true }
+          },
+          "variants": [
+            { "id": "none", "body": { "reasoning_effort": "none" } },
+            { "id": "low", "body": { "reasoning_effort": "low" } },
+            { "id": "high", "body": { "reasoning_effort": "high" } },
+            { "id": "xhigh", "body": { "reasoning_effort": "xhigh" } }
+          ],
+          "compatibility": {
+            "reasoningField": "reasoning_content",
+            "maxTokensField": "max_tokens"
+          },
+          "limit": {
+            "context": 131072,
+            "output": 32768
+          }
+        }
+      }
+    }
+  }
+}

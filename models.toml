@@ -1,0 +1,134 @@
+# Every model server halo-models can run. `halo up <service|profile>` starts them as systemd user
+# services (halo-<name>.service); `halo status` shows what is running.
+#
+# Placeholders in command and env: {data}, {gufo}, {llama}, {python}, {port}, plus any [paths] key.
+# health is polled until it answers 200 after starting.
+
+[paths]
+data = "~/.local/share/halo-models"
+gufo = "{data}/gufo/gufo-v0.45.0-linux-x86_64/bin/gufo"
+llama = "{data}/llama.cpp/llama-b13712"
+voices = "{data}/voices"
+
+[limits]
+# The XDNA NPU fits three hardware contexts; a fourth fails with CREATE_HWCTX err=-22.
+npu_contexts = 3
+
+[defaults]
+llm = "qwen4"
+
+[profiles]
+coding = ["qwen4"]
+voice = ["asr", "kokoro", "tts-clone"]
+assistant = ["qwen4", "asr", "kokoro"]
+
+# --- LLMs: group "llm" shares port 8080, so only one runs at a time (`halo switch`) ---
+
+[services.qwen4]
+description = "Qwen4 35B-A3B on Gufo (default LLM)"
+group = "llm"
+device = "gpu"
+port = 8080
+health = "/health"
+start_timeout = 300
+env = { GUFO_MODELS_DIR = "{data}/gufo/models" }
+command = [
+  "{gufo}", "serve", "llm",
+  "--model", "qwen4-35b-a3b-q4",
+  "--served-model-name", "qwen4-35b-a3b",
+  "--speculative", "dflash2",
+  "--context", "131072",
+  "--sessions", "1",
+  "--host", "127.0.0.1", "--port", "{port}",
+  "--no-download",
+]
+
+[services.flash-next]
+description = "Qwen3.8 Flash-Next on Gufo (slower, for hard problems; ~86 GB)"
+group = "llm"
+device = "gpu"
+port = 8080
+health = "/health"
+start_timeout = 600
+env = { GUFO_MODELS_DIR = "{data}/gufo/models" }
+command = [
+  "{gufo}", "serve", "llm",
+  "--model", "flash-next-q4",
+  "--served-model-name", "qwen3.8-flash-next",
+  "--speculative", "dflash2",
+  "--context", "131072",
+  "--sessions", "1",
+  "--host", "127.0.0.1", "--port", "{port}",
+  "--no-download",
+]
+
+[services.qwen4-llamacpp]
+description = "Qwen4 35B-A3B on llama.cpp Vulkan (fallback engine, web UI)"
+group = "llm"
+device = "gpu"
+port = 8080
+health = "/health"
+start_timeout = 300
+command = [
+  "{llama}/llama-server",
+  "-m", "{data}/models/qwen4-35b/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+  "-md", "{data}/models/qwen4-35b/mtp-Qwen4-35B-A3B-Q8_0.gguf",
+  "--spec-type", "draft-mtp", "--spec-draft-n-max", "2",
+  "--mmproj", "{data}/models/qwen4-35b/mmproj-BF16.gguf",
+  "-ngl", "999", "-ngld", "999",
+  "-fa", "on",
+  "-b", "4096", "-ub", "2048",
+  "-ctk", "q8_0", "-ctv", "q8_0", "-ctkd", "q8_0", "-ctvd", "q8_0",
+  "-c", "131072",
+  "-np", "1",
+  "--cache-ram", "32768",
+  "-lm", "dio",
+  "--host", "127.0.0.1", "--port", "{port}",
+]
+
+# --- Speech ---
+
+[services.asr]
+description = "Qwen3-ASR 1.7B speech-to-text (OpenAI /v1/audio/transcriptions)"
+device = "npu"
+npu_contexts = 1
+port = 8081
+health = "/ready"
+env = { GUFO_MODELS_DIR = "{data}/gufo/models" }
+command = [
+  "{gufo}", "serve", "asr",
+  "--model", "qwen3-asr",
+  "--served-model-name", "qwen3-asr-1.7b",
+  "--npu",
+  "--host", "127.0.0.1", "--port", "{port}",
+  "--no-download",
+]
+
+[services.tts-clone]
+description = "Qwen3-TTS 1.7B Base: speaks in cloned voices from {voices}"
+device = "npu"
+npu_contexts = 2  # one, plus one more while it reads a new reference recording
+port = 8084
+health = "/ready"
+clone_voices = true  # adds --voice/--voice-text/--voice-lang for each voices/<name>.wav + .txt
+env = { GUFO_MODELS_DIR = "{data}/gufo/models" }
+command = [
+  "{gufo}", "serve", "tts",
+  "--model", "qwen3-tts",
+  "--served-model-name", "qwen3-tts-clone",
+  "--npu",
+  "--host", "127.0.0.1", "--port", "{port}",
+  "--no-download",
+]
+
+[services.kokoro]
+description = "Kokoro-82M text-to-speech, British voices (OpenAI /v1/audio/speech)"
+device = "cpu"
+port = 8085
+health = "/ready"
+env = { KOKORO_THREADS = "8" }
+command = [
+  "{python}", "-I", "-m", "halo_models.kokoro_server",
+  "--port", "{port}",
+  "--model-dir", "{data}/models/kokoro",
+]

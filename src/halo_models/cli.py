@@ -1,0 +1,244 @@
+"""halo: start, stop and inspect the model servers declared in models.toml."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+from . import units
+from .config import Config, ConfigError, Service, load
+from .rules import RuleError, check_start
+
+
+# --- systemd and HTTP helpers ---
+
+def systemctl(*args: str, check: bool = True) -> subprocess.CompletedProcess:
+    return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, check=check)
+
+
+def unit_state(svc: Service) -> str:
+    return systemctl("is-active", svc.unit, check=False).stdout.strip() or "unknown"
+
+
+def running(cfg: Config) -> list[Service]:
+    return [s for s in cfg.services.values() if unit_state(s) in ("active", "activating", "reloading")]
+
+
+def get(url: str, timeout: float = 2) -> bytes | None:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.read() if r.status == 200 else None
+    except Exception:
+        return None
+
+
+def healthy(svc: Service) -> bool:
+    return get(f"http://127.0.0.1:{svc.port}{svc.health}") is not None
+
+
+def port_open(port: int) -> bool:
+    import socket
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def journal_tail(svc: Service, lines: int = 25) -> str:
+    r = subprocess.run(["journalctl", "--user", "-u", svc.unit, "-n", str(lines), "--no-pager", "-o", "cat"],
+                       capture_output=True, text=True)
+    return r.stdout
+
+
+def wait_healthy(svc: Service) -> bool:
+    deadline = time.monotonic() + svc.start_timeout
+    while time.monotonic() < deadline:
+        if healthy(svc):
+            return True
+        if unit_state(svc) == "failed":
+            return False
+        time.sleep(1)
+    return False
+
+
+def gpu_memory() -> str:
+    for card in sorted(Path("/sys/class/drm").glob("card*/device")):
+        try:
+            vram = int((card / "mem_info_vram_used").read_text())
+            gtt = int((card / "mem_info_gtt_used").read_text())
+        except OSError:
+            continue
+        return f"{(vram + gtt) / 2**30:.1f} GiB"
+    return "unknown"
+
+
+# --- commands ---
+
+def start(cfg: Config, wanted: list[Service]) -> int:
+    active = running(cfg)
+    check_start(cfg, active, wanted)
+    new = [s for s in wanted if s not in active]
+    for svc in new:
+        if port_open(svc.port):
+            raise RuleError(f"port {svc.port} is already in use by something outside halo-models "
+                            f"(an old serve-*.sh script?); stop it before `halo up {svc.name}`")
+    changed = [units.write(cfg, s) for s in new]
+    if any(changed):
+        systemctl("daemon-reload")
+    for svc in wanted:
+        if svc in active:
+            print(f"{svc.name}: already running on :{svc.port}")
+            continue
+        print(f"{svc.name}: starting on :{svc.port} ({svc.device})...", flush=True)
+        t0 = time.monotonic()
+        systemctl("start", svc.unit)
+        # One at a time: NPU models load in turn, and a failure stops the rest.
+        if not wait_healthy(svc):
+            print(f"{svc.name}: did not become healthy (state {unit_state(svc)}). Last log lines:\n"
+                  f"{journal_tail(svc)}", file=sys.stderr)
+            return 1
+        print(f"{svc.name}: ready in {time.monotonic() - t0:.0f} s")
+    return 0
+
+
+def stop(cfg: Config, names: list[str]) -> int:
+    targets = running(cfg) if not names or names == ["all"] else cfg.resolve(names)
+    targets = [s for s in targets if unit_state(s) not in ("inactive", "unknown")]
+    if not targets:
+        print("Nothing to stop.")
+        return 0
+    systemctl("stop", *[s.unit for s in targets])
+    for s in targets:
+        if unit_state(s) == "failed":
+            systemctl("reset-failed", s.unit, check=False)
+        print(f"{s.name}: stopped")
+    return 0
+
+
+def cmd_up(cfg: Config, a) -> int:
+    return start(cfg, cfg.resolve(a.names))
+
+
+def cmd_down(cfg: Config, a) -> int:
+    return stop(cfg, a.names)
+
+
+def cmd_restart(cfg: Config, a) -> int:
+    svcs = cfg.resolve(a.names)
+    stop(cfg, [s.name for s in svcs])
+    return start(cfg, svcs)
+
+
+def cmd_switch(cfg: Config, a) -> int:
+    target = cfg.services.get(a.name)
+    if not target or not target.group:
+        llms = [s.name for s in cfg.services.values() if s.group]
+        raise ConfigError(f"{a.name!r} is not a switchable service (choose from {', '.join(llms)})")
+    current = [s for s in running(cfg) if s.group == target.group]
+    if current == [target]:
+        print(f"{target.name}: already running")
+        return 0
+    if current:
+        stop(cfg, [s.name for s in current])
+    return start(cfg, [target])
+
+
+def cmd_status(cfg: Config, a) -> int:
+    rows = []
+    npu_used = 0
+    for svc in cfg.services.values():
+        state = unit_state(svc)
+        if state == "active":
+            npu_used += svc.npu_contexts
+            health = "ok" if healthy(svc) else "not ready"
+        elif port_open(svc.port) and not any(
+                o.port == svc.port and unit_state(o) == "active" for o in cfg.services.values()):
+            state, health = "-", "port used outside halo"
+        else:
+            health = ""
+        rows.append((svc.name, state, f":{svc.port}", svc.device, health, svc.description))
+    widths = [max(len(r[i]) for r in rows + [("SERVICE", "STATE", "PORT", "DEVICE", "HEALTH", "")]) for i in range(5)]
+    print("  ".join(h.ljust(w) for h, w in zip(("SERVICE", "STATE", "PORT", "DEVICE", "HEALTH"), widths)), "DESCRIPTION")
+    for r in rows:
+        print("  ".join(c.ljust(w) for c, w in zip(r, widths)), r[5])
+    print(f"\nNPU contexts in use: {npu_used} of {cfg.npu_contexts}    GPU memory in use: {gpu_memory()}")
+    return 0
+
+
+def cmd_logs(cfg: Config, a) -> int:
+    svc = cfg.resolve([a.name])[0]
+    args = ["journalctl", "--user", "-u", svc.unit, "-n", str(a.lines), "--no-pager"]
+    if a.follow:
+        args.append("-f")
+    os.execvp("journalctl", args)
+
+
+def cmd_unit(cfg: Config, a) -> int:
+    for svc in cfg.resolve(a.names):
+        print(units.render(cfg, svc))
+    return 0
+
+
+def cmd_code(cfg: Config, a) -> int:
+    if not shutil.which("opencode"):
+        raise ConfigError("opencode is not installed (npm i -g @opencode/cli)")
+    llms = [s for s in running(cfg) if s.group == "llm"]
+    if not llms:
+        llm = cfg.services[cfg.default_llm]
+        if port_open(llm.port):
+            print(f"Using the server already on :{llm.port} (not started by halo).", file=sys.stderr)
+        elif start(cfg, [llm]):
+            return 1
+        port = llm.port
+    else:
+        port = llms[0].port
+    models = get(f"http://127.0.0.1:{port}/v1/models")
+    served = json.loads(models)["data"][0]["id"] if models else ""
+    if served == "qwen3.8-flash-next":
+        print("The server is running Qwen3.8 Flash-Next: pick local/flash-next with /models in OpenCode.",
+              file=sys.stderr)
+        time.sleep(2)
+    os.execvp("opencode", ["opencode", *a.args])
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="halo", description=__doc__)
+    p.add_argument("--config", help="models.toml to use (default: the repo's, or $HALO_CONFIG)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("up", help="start services or profiles and wait until they are ready")
+    s.add_argument("names", nargs="+"); s.set_defaults(fn=cmd_up)
+    s = sub.add_parser("down", help="stop services or profiles (default: all running)")
+    s.add_argument("names", nargs="*"); s.set_defaults(fn=cmd_down)
+    s = sub.add_parser("restart", help="stop and start again (e.g. after adding a cloned voice)")
+    s.add_argument("names", nargs="+"); s.set_defaults(fn=cmd_restart)
+    s = sub.add_parser("switch", help="replace the running LLM with another")
+    s.add_argument("name"); s.set_defaults(fn=cmd_switch)
+    s = sub.add_parser("status", help="show every service, its state and health")
+    s.set_defaults(fn=cmd_status)
+    s = sub.add_parser("logs", help="show a service's log (journalctl)")
+    s.add_argument("name"); s.add_argument("-f", "--follow", action="store_true")
+    s.add_argument("-n", "--lines", type=int, default=100); s.set_defaults(fn=cmd_logs)
+    s = sub.add_parser("unit", help="print the systemd unit a service would get")
+    s.add_argument("names", nargs="+"); s.set_defaults(fn=cmd_unit)
+    s = sub.add_parser("code", help="start the LLM if needed, then OpenCode in the current folder")
+    s.add_argument("args", nargs=argparse.REMAINDER); s.set_defaults(fn=cmd_code)
+
+    a = p.parse_args(argv)
+    try:
+        return a.fn(load(a.config), a)
+    except (ConfigError, RuleError) as e:
+        print(f"halo: {e}", file=sys.stderr)
+        return 2
+    except subprocess.CalledProcessError as e:
+        print(f"halo: {' '.join(e.cmd)} failed: {e.stderr.strip()}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,115 @@
+from pathlib import Path
+
+import pytest
+
+from halo_models import units
+from halo_models.config import ConfigError, load
+from halo_models.rules import RuleError, check_start
+
+
+@pytest.fixture
+def cfg():
+    return load()
+
+
+def test_repo_config_loads(cfg):
+    assert {"qwen4", "flash-next", "qwen4-llamacpp", "asr", "tts-clone", "kokoro"} <= set(cfg.services)
+    assert cfg.default_llm == "qwen4"
+    qwen4 = cfg.services["qwen4"]
+    assert "{" not in " ".join(qwen4.command)
+    assert qwen4.command[qwen4.command.index("--port") + 1] == "8080"
+    assert qwen4.env["GUFO_MODELS_DIR"].endswith("/.local/share/halo-models/gufo/models")
+    assert not qwen4.command[0].startswith("~")
+
+
+def test_profiles_expand_in_order_without_duplicates(cfg):
+    names = [s.name for s in cfg.resolve(["voice", "asr", "qwen4"])]
+    assert names == ["asr", "kokoro", "tts-clone", "qwen4"]
+
+
+def test_unknown_name(cfg):
+    with pytest.raises(ConfigError, match="unknown service or profile"):
+        cfg.resolve(["nope"])
+
+
+def test_rules_allow_voice_profile(cfg):
+    check_start(cfg, [], cfg.resolve(["voice", "qwen4"]))
+
+
+def test_rules_refuse_second_llm(cfg):
+    with pytest.raises(RuleError, match="halo switch flash-next"):
+        check_start(cfg, [cfg.services["qwen4"]], [cfg.services["flash-next"]])
+
+
+def test_rules_ignore_already_running(cfg):
+    asr = cfg.services["asr"]
+    check_start(cfg, [asr], [asr])
+
+
+def write_config(tmp_path: Path, extra: str) -> Path:
+    p = tmp_path / "models.toml"
+    p.write_text(f"""
+[paths]
+data = "{tmp_path}"
+voices = "{{data}}/voices"
+[limits]
+npu_contexts = 3
+{extra}
+""")
+    return p
+
+
+def npu_service(name, port, contexts=1):
+    return f"""
+[services.{name}]
+description = "test"
+device = "npu"
+npu_contexts = {contexts}
+port = {port}
+health = "/ready"
+command = ["x", "--port", "{{port}}"]
+"""
+
+
+def test_rules_refuse_fourth_npu_context(tmp_path):
+    cfg = load(write_config(tmp_path, npu_service("a", 1, 2) + npu_service("b", 2) + npu_service("c", 3)))
+    check_start(cfg, [], [cfg.services["a"], cfg.services["b"]])
+    with pytest.raises(RuleError, match="fits 3 contexts"):
+        check_start(cfg, [cfg.services["a"], cfg.services["b"]], [cfg.services["c"]])
+
+
+def test_config_rejects_too_many_contexts(tmp_path):
+    with pytest.raises(ConfigError, match="limit is 3"):
+        load(write_config(tmp_path, npu_service("a", 1, 4)))
+
+
+def test_config_rejects_unknown_placeholder(tmp_path):
+    with pytest.raises(ConfigError, match="unknown placeholder"):
+        load(write_config(tmp_path, npu_service("a", 1).replace('"x"', '"{nope}"')))
+
+
+def test_unit_render(cfg, tmp_path):
+    text = units.render(cfg, cfg.services["qwen4"])
+    assert "ExecStart=" in text and "--served-model-name qwen4-35b-a3b" in text
+    assert "Environment=GUFO_MODELS_DIR=" in text
+    assert "Restart=on-failure" in text
+    assert units.write(cfg, cfg.services["qwen4"], tmp_path) is True
+    assert units.write(cfg, cfg.services["qwen4"], tmp_path) is False
+
+
+def test_quoting():
+    assert units._quote("plain") == "plain"
+    assert units._quote("a b") == '"a b"'
+    assert units._quote("50%") == "50%%"
+    assert units._quote("$HOME") == "$$HOME"
+    assert units._quote_env("A=$x") == "A=$x"
+
+
+def test_clone_voice_args(tmp_path):
+    (tmp_path / "me.wav").write_bytes(b"")
+    (tmp_path / "me.txt").write_text("hello")
+    (tmp_path / "half.wav").write_bytes(b"")
+    args, skipped = units.clone_voice_args(tmp_path)
+    assert args == ["--voice", f"me={tmp_path}/me.wav", "--voice-text", f"me={tmp_path}/me.txt",
+                    "--voice-lang", "me=english"]
+    assert skipped == ["half"]

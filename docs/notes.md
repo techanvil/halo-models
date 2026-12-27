@@ -28,7 +28,9 @@ Data Fabric errors, corrupt NPU results, and hang or reset ("data fabric sync fl
   - Cloned voice: about 1.6x real time.
   - Having models loaded costs nothing; two requests at once share the NPU and each slows down.
 
-## Qwen4 context size
+## Context sizes
+
+### Qwen4
 
 The model's maximum is 1,048,576 tokens; `qwen4` uses 524,288. Measured on 2026-12-27 with Gufo v0.45.0,
 one session, a conversation made of Python source, and speech-to-text and Kokoro stopped:
@@ -46,6 +48,19 @@ one session, a conversation made of Python source, and speech-to-text and Kokoro
 - It recalled every planted fact, and every combination of two, at all sizes. That was an easy test and says nothing about coding quality in long conversations.
 - Cached turns start in 0.1-0.3 s. Losing the cache is the main cost of a long context: a restart does it, and requests that changed `reasoning_effort` re-read a large part or all of the conversation.
 - OpenCode's own limit is in `opencode/opencode.jsonc`; keep it no higher than `--context`.
+
+### Flash-Next
+
+`flash-next` uses its native maximum, 262,144 tokens. Gufo can go further with `--enable-yarn` (untested).
+Measured the same way, with the server at 262,144:
+
+| Conversation | Full re-read | Generation | Lowest available memory |
+|---|---|---|---|
+| 126k | 72 s | 72 t/s | 21.9 GiB |
+| 256k | 154 s | 74 t/s | 21.3 GiB |
+
+- It recalled every planted fact, with the same caveat as above.
+- Memory is tight at either size: the server shrinks its cache as the conversation grows. Speech-to-text and Kokoro take roughly another 4 GiB (estimated, not tested together), so avoid other memory-hungry work alongside it.
 
 ## Locked memory
 

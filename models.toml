@@ -57,7 +57,7 @@ command = [
   "--model", "flash-next-q4",
   "--served-model-name", "qwen3.8-flash-next",
   "--speculative", "dflash2",
-  "--context", "131072",
+  "--context", "262144",
   "--sessions", "1",
   "--host", "127.0.0.1", "--port", "{port}",
   "--no-download",

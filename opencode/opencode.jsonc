@@ -65,7 +65,7 @@
             "maxTokensField": "max_tokens"
           },
           "limit": {
-            "context": 131072,
+            "context": 262144,
             "output": 32768
           }
         }

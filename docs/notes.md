@@ -28,6 +28,25 @@ Data Fabric errors, corrupt NPU results, and hang or reset ("data fabric sync fl
   - Cloned voice: about 1.6x real time.
   - Having models loaded costs nothing; two requests at once share the NPU and each slows down.
 
+## Qwen4 context size
+
+The model's maximum is 1,048,576 tokens; `qwen4` uses 524,288. Measured on 2026-12-27 with Gufo v0.45.0,
+one session, a conversation made of Python source, and speech-to-text and Kokoro stopped:
+
+| Conversation | Full re-read | Generation | Lowest available memory |
+|---|---|---|---|
+| 134k | 38 s | 139 t/s | 74 GiB |
+| 274k | 81 s | 134 t/s | 68 GiB |
+| 403k | 123 s | 134 t/s | 62 GiB |
+| 538k | 169 s | 134 t/s | 55 GiB |
+| 776k | 255 s | 132 t/s | 48 GiB |
+| 1,029k | 361 s | 126 t/s | 48 GiB |
+
+- The 274k-538k re-read times are sums of stages; the others are single reads.
+- It recalled every planted fact, and every combination of two, at all sizes. That was an easy test and says nothing about coding quality in long conversations.
+- Cached turns start in 0.1-0.3 s. Losing the cache is the main cost of a long context: a restart does it, and requests that changed `reasoning_effort` re-read a large part or all of the conversation.
+- OpenCode's own limit is in `opencode/opencode.jsonc`; keep it no higher than `--context`.
+
 ## Locked memory
 
 The memlock hard limit is 8 MiB. Gufo recommends unlimited, which needs root. No stalls have been seen. If long sessions ever pause for seconds, raise it for the service only (`LimitMEMLOCK=infinity` needs a system-level drop-in or a raised hard limit), not user-wide.

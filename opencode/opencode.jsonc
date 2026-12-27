@@ -10,7 +10,7 @@
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": {
         "baseURL": "http://127.0.0.1:8080/v1",
-        // cold prefill of a full 131k context takes ~100 s; allow headroom
+        // cold prefill of a full 512k context takes ~3 min; allow headroom
         "headerTimeout": 600000
       },
       "models": {
@@ -39,7 +39,7 @@
             "maxTokensField": "max_tokens"
           },
           "limit": {
-            "context": 131072,
+            "context": 524288,
             "output": 32768
           }
         },

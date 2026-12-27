@@ -37,7 +37,7 @@ command = [
   "--model", "qwen4-35b-a3b-q4",
   "--served-model-name", "qwen4-35b-a3b",
   "--speculative", "dflash2",
-  "--context", "131072",
+  "--context", "524288",
   "--sessions", "1",
   # Reachable from the LAN, with no API key.
   "--host", "0.0.0.0", "--port", "{port}",

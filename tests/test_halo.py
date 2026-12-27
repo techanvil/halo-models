@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from halo_models import units
+from halo_models import cli, units
 from halo_models.config import ConfigError, load
 from halo_models.rules import RuleError, check_start
 
@@ -113,3 +113,22 @@ def test_clone_voice_args(tmp_path):
     assert args == ["--voice", f"me={tmp_path}/me.wav", "--voice-text", f"me={tmp_path}/me.txt",
                     "--voice-lang", "me=english"]
     assert skipped == ["half"]
+
+
+def test_names_for_completion(cfg, capsys):
+    def names(kind):
+        assert cli.main(["_names", kind]) == 0
+        return {line.split(":", 1)[0] for line in capsys.readouterr().out.splitlines()}
+
+    assert names("all") == set(cfg.services) | set(cfg.profiles)
+    assert names("services") == set(cfg.services)
+    assert names("llms") == {"qwen4", "flash-next", "qwen4-llamacpp"}
+
+
+def test_zsh_completion_lists_every_subcommand():
+    parser = cli.build_parser()
+    sub = next(a for a in parser._actions if a.dest == "cmd")
+    text = (Path(__file__).parent.parent / "completions" / "_halo").read_text()
+    block = text.split("commands=(", 1)[1].split("\n  )", 1)[0]
+    listed = {line.strip().strip("'").split(":", 1)[0] for line in block.splitlines() if line.strip()}
+    assert listed == {c for c in sub.choices if not c.startswith("_")}

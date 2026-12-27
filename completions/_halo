@@ -1,0 +1,57 @@
+#compdef halo
+# zsh completion for halo. Service and profile names come from models.toml via `halo _names`;
+# subcommands and flags are listed here (tests check that no subcommand is missing).
+
+# _halo_names all|services|llms: offer names not already on the command line.
+# Callers put a space before it so _arguments does not insert its own options ahead of $1.
+_halo_names() {
+  local -a names cfg
+  [[ -n $halo_config ]] && cfg=(--config "$halo_config")
+  names=(${(f)"$(_call_program names halo ${(q)cfg} _names $1 2>/dev/null)"})
+  _describe -t names 'service or profile' names -F line
+}
+
+_halo() {
+  local curcontext="$curcontext" state halo_config
+  local -a line commands
+  local -A opt_args
+  commands=(
+    'up:start services or profiles and wait until they are ready'
+    'down:stop services or profiles (default\: all running)'
+    'restart:stop and start again'
+    'switch:replace the running LLM with another'
+    'status:show every service, its state and health'
+    'logs:show the log of a service'
+    'unit:print the systemd unit a service would get'
+    'code:start the LLM if needed, then OpenCode in the current folder'
+  )
+
+  _arguments -C \
+    '(- *)'{-h,--help}'[show help]' \
+    '--config[models.toml to use]:config file:_files -g "*.toml"' \
+    '1:command:->command' \
+    '*::argument:->args' && return
+
+  case $state in
+    command) _describe -t commands 'halo command' commands ;;
+    args)
+      halo_config=${(Q)opt_args[--config]}
+      halo_config=${halo_config/#\~\//$HOME/}
+      local cmd=$words[1]
+      curcontext="${curcontext%:*}-$cmd:"
+      local -a help=('(- *)'{-h,--help}'[show help]')
+      case $cmd in
+        up|down|restart|unit) _arguments $help '*:name: _halo_names all' ;;
+        switch) _arguments $help '1:LLM: _halo_names llms' ;;
+        logs)
+          _arguments $help \
+            '(-f --follow)'{-f,--follow}'[keep printing new lines]' \
+            '(-n --lines)'{-n,--lines}'[number of lines to show]:lines (default 100)' \
+            '1:service: _halo_names services' ;;
+        status) _arguments $help ;;
+        code) _files ;;
+      esac ;;
+  esac
+}
+
+_halo "$@"

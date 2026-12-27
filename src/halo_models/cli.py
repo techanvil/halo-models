@@ -206,10 +206,20 @@ def cmd_code(cfg: Config, a) -> int:
     os.execvp("opencode", ["opencode", *a.args])
 
 
-def main(argv: list[str] | None = None) -> int:
+def cmd_names(cfg: Config, a) -> int:
+    """Names for completions/_halo, one `name:description` per line (zsh's _describe format)."""
+    names = {s.name: s.description for s in cfg.services.values() if a.kind != "llms" or s.group == "llm"}
+    if a.kind == "all":
+        names |= {prof: f"profile: {', '.join(members)}" for prof, members in cfg.profiles.items()}
+    for name, description in names.items():
+        print(f"{name}:{description}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="halo", description=__doc__)
     p.add_argument("--config", help="models.toml to use (default: the repo's, or $HALO_CONFIG)")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    sub = p.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
 
     s = sub.add_parser("up", help="start services or profiles and wait until they are ready")
     s.add_argument("names", nargs="+"); s.set_defaults(fn=cmd_up)
@@ -228,8 +238,14 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("names", nargs="+"); s.set_defaults(fn=cmd_unit)
     s = sub.add_parser("code", help="start the LLM if needed, then OpenCode in the current folder")
     s.add_argument("args", nargs=argparse.REMAINDER); s.set_defaults(fn=cmd_code)
+    # For shell completion; without help= it stays out of `halo --help`.
+    s = sub.add_parser("_names")
+    s.add_argument("kind", choices=["all", "services", "llms"]); s.set_defaults(fn=cmd_names)
+    return p
 
-    a = p.parse_args(argv)
+
+def main(argv: list[str] | None = None) -> int:
+    a = build_parser().parse_args(argv)
     try:
         return a.fn(load(a.config), a)
     except (ConfigError, RuleError) as e:

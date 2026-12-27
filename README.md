@@ -17,6 +17,16 @@ uv sync                               # creates .venv with the halo CLI and Koko
 ln -s "$PWD/.venv/bin/halo" ~/.local/bin/halo
 ```
 
+Tab completion for zsh: link `completions/_halo` into a folder on your `fpath` (here
+`~/.zsh-completion`, added in `.zshrc` before `compinit` or oh-my-zsh), then rebuild zsh's cache:
+
+```
+ln -s "$PWD/completions/_halo" ~/.zsh-completion/_halo
+rm -f ~/.zcompdump*; exec zsh
+```
+
+Service and profile names come from `models.toml`; a new subcommand or flag must be added to `_halo`.
+
 Model weights and engines live outside the repo in `~/.local/share/halo-models/` (~194 GB):
 `gufo/` (Gufo v0.45.0 and its models), `llama.cpp/`, `models/` (Qwen4 GGUFs for llama.cpp, Kokoro)
 and `voices/` (cloned voice recordings: personal data, never in git).

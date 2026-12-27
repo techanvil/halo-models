@@ -39,7 +39,8 @@ command = [
   "--speculative", "dflash2",
   "--context", "131072",
   "--sessions", "1",
-  "--host", "127.0.0.1", "--port", "{port}",
+  # Reachable from the LAN, with no API key.
+  "--host", "0.0.0.0", "--port", "{port}",
   "--no-download",
 ]
 

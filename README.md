@@ -66,7 +66,8 @@ Services are not enabled at boot, and they stop when you log out unless lingerin
 
 ## APIs
 
-Everything binds to 127.0.0.1, with no API key; CORS allows all origins.
+`qwen4` listens on 0.0.0.0, so anything on the LAN can use it; everything else binds to 127.0.0.1.
+None of them has an API key, and CORS allows all origins.
 
 - **LLM**, `http://127.0.0.1:8080/v1`: OpenAI-compatible chat completions with tool calls; Gufo is also Anthropic-compatible.
   - Gufo only accepts the name it serves: `qwen4-35b-a3b` or `qwen3.8-flash-next`.

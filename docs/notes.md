@@ -62,6 +62,44 @@ Measured the same way, with the server at 262,144:
 - It recalled every planted fact, with the same caveat as above.
 - Memory is tight at either size: the server shrinks its cache as the conversation grows. Speech-to-text and Kokoro take roughly another 4 GiB (estimated, not tested together), so avoid other memory-hungry work alongside it.
 
+## Adapting a GGUF for Gufo
+
+Gufo only accepts certain tensor formats in each place, so it can refuse one quant of a model it supports, and
+`halo add` then falls back to llama.cpp. Changing the few tensors it objects to can be enough. It has to
+be a model family Gufo supports: "unsupported model architecture" can't be fixed this way.
+
+First look for a quant that works as it is, which is less effort. For Qwen4, Unsloth-style `UD-Q4_K_XL` files are the best bet.
+
+Example, done on 2026-12-28 with Gufo v0.45.0: `spellbreak/Qwen4-35B-A3B-uncensored-GGUF:Q4_K_M` was refused with
+`tensor blk.0.ssm_beta_alpha.weight has unsupported format Q4_K`. Gufo's own Qwen4 has `Q8_0` there.
+
+```
+Q=~/.local/share/halo-models/llama.cpp/llama-b13712/llama-quantize
+
+# 1. List every tensor with its current format. Without this, llama-quantize re-applies its own recipe to all of them.
+$Q --dry-run --allow-requantize IN.gguf Q4_K_M 2>&1 |
+  sed -nE 's/^\[ *[0-9]+\/ *[0-9]+\] ([^ ]+) .*type = +([A-Za-z0-9_]+),.*/\1 \2/p' |
+  grep -v ' f32$' | sed 's/\./\\./g; s/^/^/; s/ /$=/' > types.txt
+
+# 2. Change the format of the tensors Gufo refused.
+sed -i '/ssm_beta_alpha/s/=.*/=q8_0/' types.txt
+
+# 3. Check that only those change (lines with ->), then convert.
+$Q --dry-run --allow-requantize --tensor-type-file types.txt IN.gguf Q4_K_M 2>&1 | grep '^\[.*->'
+$Q --allow-requantize --tensor-type-file types.txt IN.gguf tmp.gguf Q4_K_M
+
+# 4. This llama-quantize writes shapes as 2048 x 64 x 1 x 1, which Gufo reports as "missing token_embd.weight".
+python3 scripts/gguf_fix_shapes.py tmp.gguf OUT.gguf
+
+# 5. Try it with the GPU free (`halo down`). Gufo stops at the first problem, so repeat from step 2 if it names another tensor.
+GUFO_MODELS_DIR=~/.local/share/halo-models/gufo/models gufo bench --model OUT.gguf --n-prompt 512 --n-gen 128
+```
+
+- **Quality:** go up in precision (`Q4_K` to `Q8_0`), not down. It restores nothing, but loses next to nothing. Here it was 30 small tensors, 2 MB in all.
+- **Draft model:** a variant of a model Gufo has can use that model's drafter. Add `--speculative dflash2 --dflash-model <file>` to the benchmark, and keep it if it is faster.
+- **Add it by hand:** `halo add` only takes Hugging Face repos. Copy a Gufo service into `models.local.toml` with `--model`, `--mmproj` and `--dflash-model` as paths.
+- **Result:** 61 t/s on llama.cpp with its MTP drafter, 101 t/s on Gufo with Qwen4's DFlash2 drafter (same short essay prompt).
+
 ## Locked memory
 
 The memlock hard limit is 8 MiB. Gufo recommends unlimited, which needs root. No stalls have been seen. If long sessions ever pause for seconds, raise it for the service only (`LimitMEMLOCK=infinity` needs a system-level drop-in or a raised hard limit), not user-wide.

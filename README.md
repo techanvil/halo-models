@@ -95,6 +95,8 @@ It takes the first engine that works, fastest first:
 2. **Gufo with the downloaded file,** if a short benchmark of it succeeds. Gufo supports particular model families, so this mostly suits fine-tunes and other quants of those. The drafter of an installed model with the same base model is used if it makes generation faster. The benchmark needs the GPU, so stop the running LLM first.
 3. **llama.cpp,** which runs most GGUFs.
 
+If Gufo refuses a file from a family it supports, it can sometimes be converted: see [Adapting a GGUF for Gufo](docs/notes.md#adapting-a-gguf-for-gufo).
+
 `--engine gufo` or `--engine llamacpp` forces one. Needs the `hf` command; set `HF_TOKEN` for gated models.
 
 Gufo extensions add more model families; `halo add` suggests one when a name matches:

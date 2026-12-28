@@ -122,7 +122,8 @@ def test_names_for_completion(cfg, capsys):
 
     assert names("all") == set(cfg.services) | set(cfg.profiles)
     assert names("services") == set(cfg.services)
-    assert names("llms") == {"qwen4", "flash-next", "qwen4-llamacpp"}
+    assert names("llms") == {s.name for s in cfg.services.values() if s.group == "llm"}
+    assert {"qwen4", "flash-next"} <= names("llms")
 
 
 def test_zsh_completion_lists_every_subcommand():

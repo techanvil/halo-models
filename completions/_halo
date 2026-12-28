@@ -23,6 +23,8 @@ _halo() {
     'status:show every service, its state and health'
     'logs:show the log of a service'
     'unit:print the systemd unit a service would get'
+    'add:download a GGUF from Hugging Face and add it to models.toml'
+    'extension:build a Gufo extension, for models Gufo lacks'
     'code:start the LLM if needed, then OpenCode in the current folder'
   )
 
@@ -48,6 +50,14 @@ _halo() {
             '(-f --follow)'{-f,--follow}'[keep printing new lines]' \
             '(-n --lines)'{-n,--lines}'[number of lines to show]:lines (default 100)' \
             '1:service: _halo_names services' ;;
+        add)
+          _arguments $help \
+            '--name[service name]:name' \
+            '--context[context tokens]:tokens' \
+            '--engine[engine to use]:engine:(auto gufo llamacpp)' \
+            '--dry-run[show what would be added, change nothing]' \
+            '1:Hugging Face owner/repo\:quant' ;;
+        extension) _arguments $help '1:extension name, or update' ;;
         status) _arguments $help ;;
         code) _files ;;
       esac ;;

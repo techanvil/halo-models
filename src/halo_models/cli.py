@@ -11,7 +11,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from . import units
+from . import add, units
 from .config import Config, ConfigError, Service, load
 from .rules import RuleError, check_start
 
@@ -206,6 +206,15 @@ def cmd_code(cfg: Config, a) -> int:
     os.execvp("opencode", ["opencode", *a.args])
 
 
+def cmd_add(cfg: Config, a) -> int:
+    llms = [s for s in running(cfg) if s.group == "llm"]
+    return add.add(cfg, a.model, a.name, a.context, a.engine, a.dry_run, [s.name for s in llms])
+
+
+def cmd_extension(cfg: Config, a) -> int:
+    return add.install_extension(cfg, a.name)
+
+
 def cmd_names(cfg: Config, a) -> int:
     """Names for completions/_halo, one `name:description` per line (zsh's _describe format)."""
     names = {s.name: s.description for s in cfg.services.values() if a.kind != "llms" or s.group == "llm"}
@@ -238,6 +247,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("names", nargs="+"); s.set_defaults(fn=cmd_unit)
     s = sub.add_parser("code", help="start the LLM if needed, then OpenCode in the current folder")
     s.add_argument("args", nargs=argparse.REMAINDER); s.set_defaults(fn=cmd_code)
+    s = sub.add_parser("add", help="download a GGUF from Hugging Face and add it to models.toml")
+    s.add_argument("model", metavar="OWNER/REPO[:QUANT]", help="e.g. unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_XL")
+    s.add_argument("--name", help="service name (default: from the repo name)")
+    s.add_argument("--context", type=int, metavar="N",
+                   help=f"context tokens (default: the model's maximum, at most {add.DEFAULT_CONTEXT})")
+    s.add_argument("--engine", choices=["auto", "gufo", "llamacpp"], default="auto",
+                   help="auto: Gufo if it runs the model, else llama.cpp")
+    s.add_argument("--dry-run", action="store_true", help="show what would be added, change nothing")
+    s.set_defaults(fn=cmd_add)
+    s = sub.add_parser("extension", help="build a Gufo extension, for models Gufo lacks (needs podman)")
+    s.add_argument("name", help="a name from `gufo extension list`, or `update` to rebuild all after a Gufo update")
+    s.set_defaults(fn=cmd_extension)
     # For shell completion; without help= it stays out of `halo --help`.
     s = sub.add_parser("_names")
     s.add_argument("kind", choices=["all", "services", "llms"]); s.set_defaults(fn=cmd_names)
@@ -246,6 +267,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
+    sys.stdout.reconfigure(line_buffering=True)  # keep our lines in order with those of commands we run
     try:
         return a.fn(load(a.config), a)
     except (ConfigError, RuleError) as e:

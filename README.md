@@ -42,6 +42,8 @@ halo down                  # stop everything halo started (or: halo down asr)
 halo restart tts-clone     # e.g. after adding a cloned voice
 halo logs asr -f           # journalctl for one service
 halo unit qwen4            # print the systemd unit a service gets
+halo add owner/repo        # add a GGUF from Hugging Face (see below)
+halo extension nemotron    # build a Gufo extension, for more model families
 halo code                  # start the LLM if none is running, then OpenCode in the current folder
 ```
 
@@ -77,15 +79,43 @@ None of them has an API key, and CORS allows all origins.
 - **Cloned voices**, `POST :8084/v1/audio/speech`: `voice` is a name from `GET /v1/audio/voices`. `response_format` is `wav`, or `pcm` for streaming.
 - **Kokoro**, `POST :8085/v1/audio/speech`: `{"input", "voice", "response_format": "wav"|"pcm", "speed"}`. The `pcm` format streams 16-bit 24 kHz mono audio, one sentence at a time, with first audio after about 0.15 s.
 
+## Adding a model from Hugging Face
+
+```
+halo add unsloth/Qwen3.8-27B-GGUF              # UD-Q4_K_XL if there is one, else Q4_K_M
+halo add owner/repo:UD-Q5_K_XL --name my-model --context 65536
+halo add owner/repo --dry-run                  # show the plan, change nothing
+```
+
+It downloads the model, appends a service to `models.toml` and prints an entry for OpenCode's config.
+It takes the first engine that works, fastest first:
+
+1. **Gufo's own catalog** (`gufo model list`): installed with its drafter and vision file.
+2. **Gufo with the downloaded file,** if a short benchmark of it succeeds. Gufo supports particular model families, so this mostly suits fine-tunes and other quants of those. The drafter of an installed model with the same base model is used if it makes generation faster. The benchmark needs the GPU, so stop the running LLM first.
+3. **llama.cpp,** which runs most GGUFs.
+
+`--engine gufo` or `--engine llamacpp` forces one. Needs the `hf` command; set `HF_TOKEN` for gated models.
+
+Gufo extensions add more model families; `halo add` suggests one when a name matches:
+
+```
+halo extension gemma4                          # then run halo add again
+```
+
+This builds a reviewed release from Gufo's registry in its `gufo-runtime` container image (3.6 GB, needs
+podman), because the release archive has no extension SDK. The module goes to
+`~/.local/share/gufo/extensions`, and Gufo servers load it the next time they start.
+
 ## Changing things
 
-- **Add or change a model:** edit `models.toml`, then `halo restart <name>`. Every start rewrites the units from the config.
+- **Change a model, or add one by hand:** edit `models.toml`, then `halo restart <name>`. Every start rewrites the units from the config.
 - **Add a cloned voice:** put `<name>.wav` (up to about 20 s, trimmed) and `<name>.txt` (its exact transcript) in `~/.local/share/halo-models/voices/`, then `halo restart tts-clone`. A transcript that doesn't match the audio makes Gufo produce noise. Only clone your own voice or that of someone who has agreed.
 - **Update Gufo:** it releases every few days.
   1. Download the new `gufo-vX.Y.Z-linux-x86_64.tar.gz` and its `.sha256`, and check it with `sha256sum --check`.
   2. Extract it into `~/.local/share/halo-models/gufo/`.
   3. Point `[paths] gufo` at it.
-  4. Restart the services.
+  4. If you use Gufo extensions, rebuild them with `halo extension update`.
+  5. Restart the services.
 - **Run the tests:** `uv run pytest` checks the config, the rules and the generated units. It doesn't need systemd or the models.
 
 See [docs/notes.md](docs/notes.md) for the hardware limits and known problems.

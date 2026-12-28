@@ -23,6 +23,7 @@ from .config import Config, ConfigError, load
 
 HF = "https://huggingface.co"
 PORT = 8080
+SHARED_NAME = "local-llm"  # every LLM also answers to this, so apps can use whichever is running
 BUILD_IMAGE = "ghcr.io/gufo-org/toolboxes/gufo-runtime"
 DEFAULT_QUANTS = ("UD-Q4_K_XL", "Q4_K_XL", "Q4_K_M", "UD-Q4_K_M")
 DEFAULT_CONTEXT = 131072
@@ -288,14 +289,15 @@ def portable(cfg: Config, path: Path) -> str:
 
 
 def gufo_command(model: str, served: str, context: int, extra: list[str]) -> list[list[str]]:
-    lines = [["{gufo}", "serve", "llm"], ["--model", model], ["--served-model-name", served]]
+    lines = [["{gufo}", "serve", "llm"], ["--model", model], ["--served-model-name", served],
+             ["--served-model-name", SHARED_NAME]]
     lines += [extra[i:i + 2] for i in range(0, len(extra), 2)]
     return lines + [["--context", str(context)], ["--sessions", "1"],
                     ["--host", "127.0.0.1", "--port", "{port}"], ["--no-download"]]
 
 
 def llama_command(model: str, served: str, context: int, mmproj: str | None, mtp: str | None) -> list[list[str]]:
-    lines = [["{llama}/llama-server"], ["-m", model], ["--alias", served]]
+    lines = [["{llama}/llama-server"], ["-m", model], ["--alias", f"{served},{SHARED_NAME}"]]
     if mtp:
         lines += [["-md", mtp], ["--spec-type", "draft-mtp", "--spec-draft-n-max", "2"],
                   ["-ngld", "999", "-ctkd", "q8_0", "-ctvd", "q8_0"]]

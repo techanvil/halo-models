@@ -22,6 +22,14 @@ def test_repo_config_loads(cfg):
     assert not qwen4.command[0].startswith("~")
 
 
+def test_every_llm_answers_to_the_shared_name(cfg):
+    for svc in cfg.services.values():
+        if svc.group == "llm":
+            names = [v for flag, v in zip(svc.command, svc.command[1:]) if flag in ("--served-model-name", "--alias")]
+            names = ",".join(names).split(",")
+            assert names[-1] == "local-llm" and len(names) == 2, svc.name
+
+
 def test_profiles_expand_in_order_without_duplicates(cfg):
     names = [s.name for s in cfg.resolve(["voice", "asr", "qwen4"])]
     assert names == ["asr", "kokoro", "tts-clone", "qwen4"]

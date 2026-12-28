@@ -72,7 +72,8 @@ Services are not enabled at boot, and they stop when you log out unless lingerin
 None of them has an API key, and CORS allows all origins.
 
 - **LLM**, `http://127.0.0.1:8080/v1`: OpenAI-compatible chat completions with tool calls; Gufo is also Anthropic-compatible.
-  - Gufo only accepts the name it serves: `qwen4-35b-a3b` or `qwen3.8-flash-next`.
+  - Every LLM answers to `local-llm`, so an app that uses that name follows `halo switch`.
+  - Each also has its own name, such as `qwen4-35b-a3b` or `qwen3.8-flash-next`. Gufo rejects the name of a model that isn't running.
   - Thinking is set per request with `reasoning_effort`: `none` or `low` for voice, `low` for coding.
   - Prompt caching is automatic: keep the start of the prompt stable.
 - **Speech-to-text**, `POST :8081/v1/audio/transcriptions`: model `qwen3-asr-1.7b`. Takes WAV, FLAC, MP3, Ogg, WebM or M4A. Live audio streams over `/v1/realtime`.

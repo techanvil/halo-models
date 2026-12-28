@@ -23,6 +23,7 @@ voice = ["asr", "kokoro", "tts-clone"]
 assistant = ["qwen4", "asr", "kokoro"]
 
 # --- LLMs: group "llm" shares port 8080, so only one runs at a time (`halo switch`) ---
+# Each also answers to "local-llm", so apps can use whichever is running. Its own name comes first.
 
 [services.qwen4]
 description = "Qwen4 35B-A3B on Gufo (default LLM)"
@@ -36,6 +37,7 @@ command = [
   "{gufo}", "serve", "llm",
   "--model", "qwen4-35b-a3b-q4",
   "--served-model-name", "qwen4-35b-a3b",
+  "--served-model-name", "local-llm",
   "--speculative", "dflash2",
   "--context", "524288",
   "--sessions", "1",
@@ -56,6 +58,7 @@ command = [
   "{gufo}", "serve", "llm",
   "--model", "flash-next-q4",
   "--served-model-name", "qwen3.8-flash-next",
+  "--served-model-name", "local-llm",
   "--speculative", "dflash2",
   "--context", "262144",
   "--sessions", "1",
@@ -72,6 +75,7 @@ health = "/health"
 start_timeout = 300
 command = [
   "{llama}/llama-server",
+  "--alias", "qwen4-35b-a3b,local-llm",
   "-m", "{data}/models/qwen4-35b/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
   "-md", "{data}/models/qwen4-35b/mtp-Qwen4-35B-A3B-Q8_0.gguf",
   "--spec-type", "draft-mtp", "--spec-draft-n-max", "2",

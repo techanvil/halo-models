@@ -136,6 +136,7 @@ def test_catalog_route(world):
     cmd = world.command("m")
     assert cmd[cmd.index("--model") + 1] == "m-q4"
     assert cmd[cmd.index("--context") + 1] == "131072"
+    assert cmd.count("--served-model-name") == 2 and "local-llm" in cmd
     assert any(c[1:] == ["model", "install", "m-q4"] for c in world.calls)
     assert not any(c[0] == "hf" for c in world.calls)
     with pytest.raises(ConfigError, match="already in"):
@@ -172,6 +173,7 @@ def test_falls_back_to_llamacpp(world, capsys):
     world.add("org/M-GGUF:Q8_0")
     cmd = world.command("m")
     assert cmd[0].endswith("/llama-server")
+    assert cmd[cmd.index("--alias") + 1] == "m,local-llm"
     assert cmd[cmd.index("-m") + 1].endswith("Q8_0/M-Q8_0-00001-of-00002.gguf")
     assert cmd[cmd.index("-md") + 1].endswith("MTP/mtp-M-Q8_0.gguf")
     assert "unsupported model architecture" in capsys.readouterr().out

@@ -421,13 +421,13 @@ def add(cfg: Config, spec: str, name: str | None = None, context: int | None = N
     name = name or slug(short_name(repo_id))
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
         raise ConfigError(f"service name {name!r}: use lowercase letters, digits and dashes")
-    if name in cfg.services or name in cfg.profiles:
-        raise ConfigError(f"{name!r} already exists; choose another name with --name")
     if context is not None and context < 1:
         raise ConfigError("--context must be a positive number of tokens")
 
     repo = fetch_repo(repo_id)
     weights = pick_weights(repo, quant or None)
+    if name in cfg.services or name in cfg.profiles:
+        raise ConfigError(f"{name!r} already exists; choose another name with --name")
     if context and repo.context and context > repo.context:
         raise ConfigError(f"--context {context} is above the model's maximum, {repo.context}")
     context = context or min(repo.context or DEFAULT_CONTEXT, DEFAULT_CONTEXT)

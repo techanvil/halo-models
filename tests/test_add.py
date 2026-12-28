@@ -143,6 +143,8 @@ def test_catalog_route(world):
     assert not any(c[0] == "hf" for c in world.calls)
     with pytest.raises(ConfigError, match="already exists"):
         add.add(load(world.path), "org/M-GGUF")
+    with pytest.raises(ConfigError, match="no list model"):  # listing quants works for a model already added
+        add.add(load(world.path), "org/M-GGUF:list")
 
 
 def test_gufo_file_route(world, tmp_path):

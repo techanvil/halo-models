@@ -1,4 +1,4 @@
-"""Load and validate models.toml."""
+"""Load and validate models.toml, with models.local.toml merged over it."""
 from __future__ import annotations
 
 import os
@@ -88,10 +88,47 @@ def _resolve_paths(raw: dict[str, str]) -> dict[str, str]:
     return values
 
 
-def load(path: Path | str | None = None) -> Config:
+def local_path(path: Path) -> Path:
+    """This machine's own settings, next to the main file: models.toml -> models.local.toml."""
+    return path.with_name(f"{path.stem}.local{path.suffix}")
+
+
+def _read(path: Path) -> dict:
+    try:
+        with open(path, "rb") as f:
+            return tomllib.load(f)
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigError(f"{path}: {e}") from e
+
+
+def _merge(base: dict, local: dict, name: str) -> dict:
+    """Local settings win one by one. A service in both files must say `override = true` in the local one."""
+    out = dict(base)
+    for table, entries in local.items():
+        if table != "services":
+            out[table] = {**base.get(table, {}), **entries}
+            continue
+        services = dict(base.get("services", {}))
+        for svc, settings in entries.items():
+            settings = dict(settings)
+            override = settings.pop("override", False)
+            if svc in services and not override:
+                raise ConfigError(f"service {svc!r} in {name} already exists; to change it, "
+                                  "add `override = true` and only the settings that differ")
+            if override and svc not in services:
+                raise ConfigError(f"service {svc!r} in {name} has `override = true` but there is nothing to override")
+            services[svc] = {**services.get(svc, {}), **settings}
+        out["services"] = services
+    return out
+
+
+def load(path: Path | str | None = None, local: Path | str | None = None) -> Config:
+    """`local`: a file to use in place of the models.local.toml next to `path`."""
     path = Path(path or os.environ.get("HALO_CONFIG") or DEFAULT_CONFIG)
-    with open(path, "rb") as f:
-        raw = tomllib.load(f)
+    raw = _read(path)
+    local = Path(local or local_path(path))
+    if local.exists():
+        raw = _merge(raw, _read(local), local.name)
 
     paths = _resolve_paths(raw.get("paths", {}))
     services: dict[str, Service] = {}

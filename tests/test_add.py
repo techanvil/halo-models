@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from halo_models import add
-from halo_models.config import DEFAULT_CONFIG, ConfigError, load
+from halo_models.config import DEFAULT_CONFIG, ConfigError, load, local_path
 
 # As printed by Gufo v0.45.0: built-in models, then the lfm3 extension.
 BUILT_IN_TABLE = """| model                            |       size | backend    |               test |                   t/s |
@@ -53,6 +53,7 @@ def world(tmp_path, monkeypatch):
 
     class World:
         path = conf
+        local = local_path(conf)
         cfg = load(conf)
         calls: list[list[str]] = []
         bench = lambda self, args: (0, TABLE.format("50.0"))
@@ -132,14 +133,15 @@ def test_bench_speed():
 def test_catalog_route(world):
     before = world.path.read_text()
     assert world.add("org/M-GGUF", gpu_users=["qwen4"]) == 0  # no benchmark, so a running LLM is fine
-    assert world.path.read_text().startswith(before)
+    assert world.path.read_text() == before
+    assert world.local.read_text().startswith(add.LOCAL_HEADER)
     cmd = world.command("m")
     assert cmd[cmd.index("--model") + 1] == "m-q4"
     assert cmd[cmd.index("--context") + 1] == "131072"
     assert cmd.count("--served-model-name") == 2 and "local-llm" in cmd
     assert any(c[1:] == ["model", "install", "m-q4"] for c in world.calls)
     assert not any(c[0] == "hf" for c in world.calls)
-    with pytest.raises(ConfigError, match="already in"):
+    with pytest.raises(ConfigError, match="already exists"):
         add.add(load(world.path), "org/M-GGUF")
 
 
@@ -150,7 +152,7 @@ def test_gufo_file_route(world, tmp_path):
     assert cmd[cmd.index("--mmproj") + 1].endswith("mmproj-BF16.gguf")
     assert cmd[cmd.index("--context") + 1] == "4096"
     assert "--dflash-model" not in cmd
-    assert '"{data}/models/mine/M-Q4_K_M.gguf"' in world.path.read_text()
+    assert '"{data}/models/mine/M-Q4_K_M.gguf"' in world.local.read_text()
 
 
 @pytest.mark.parametrize("drafted, used", [("80.0", True), ("40.0", False)])
@@ -181,10 +183,9 @@ def test_falls_back_to_llamacpp(world, capsys):
 
 def test_forced_engines(world):
     world.bench = lambda cmd: (1, "Error: unsupported")
-    before = world.path.read_text()
     with pytest.raises(ConfigError, match="Gufo can't run"):
         world.add("org/M-GGUF:Q8_0", engine="gufo")
-    assert world.path.read_text() == before
+    assert not world.local.exists()
     world.calls.clear()
     world.add("org/M-GGUF", engine="llamacpp", gpu_users=["qwen4"])
     assert [c[0] for c in world.calls] == ["hf"]
@@ -197,11 +198,10 @@ def test_running_llm_stops_the_trial_before_downloading(world):
 
 
 def test_dry_run_changes_nothing(world, capsys):
-    before = world.path.read_text()
     for spec in ("org/M-GGUF", "org/M-GGUF:Q8_0"):
         world.add(spec, dry_run=True, gpu_users=["qwen4"])
         assert "[services.m]" in capsys.readouterr().out
-    assert world.path.read_text() == before
+    assert not world.local.exists()
     assert all(c[1:3] == ["model", "list"] for c in world.calls)
 
 
@@ -213,11 +213,15 @@ def test_bad_input(world):
     assert not any(c[0] == "hf" for c in world.calls)
 
 
-def test_append_rejects_an_invalid_block(world):
-    before = world.path.read_text()
+def test_append_keeps_what_is_there_and_rejects_an_invalid_block(world):
+    world.add("org/M-GGUF", name="one")
+    before = world.local.read_text()
     with pytest.raises(ConfigError):
         add.append(world.path, "[services.broken]\nport = 1\n")
-    assert world.path.read_text() == before
+    assert world.local.read_text() == before
+    world.cfg = load(world.path)
+    world.add("org/M-GGUF", name="two")
+    assert world.local.read_text().startswith(before)
     assert not list(world.path.parent.glob(".models-*"))
 
 

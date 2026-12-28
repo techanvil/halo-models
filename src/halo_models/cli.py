@@ -247,7 +247,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("names", nargs="+"); s.set_defaults(fn=cmd_unit)
     s = sub.add_parser("code", help="start the LLM if needed, then OpenCode in the current folder")
     s.add_argument("args", nargs=argparse.REMAINDER); s.set_defaults(fn=cmd_code)
-    s = sub.add_parser("add", help="download a GGUF from Hugging Face and add it to models.toml")
+    s = sub.add_parser("add", help="download a GGUF from Hugging Face and add it to models.local.toml")
     s.add_argument("model", metavar="OWNER/REPO[:QUANT]", help="e.g. unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_XL")
     s.add_argument("--name", help="service name (default: from the repo name)")
     s.add_argument("--context", type=int, metavar="N",

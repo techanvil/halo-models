@@ -2,6 +2,7 @@
 # services (halo-<name>.service); `halo status` shows what is running.
 #
 # Placeholders in command and env: {data}, {gufo}, {llama}, {python}, {port}, plus any [paths] key.
+# models.local.toml (not in git) is merged over this file; `halo add` writes there.
 # health is polled until it answers 200 after starting.
 
 [paths]

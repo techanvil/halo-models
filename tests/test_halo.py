@@ -3,12 +3,16 @@ from pathlib import Path
 import pytest
 
 from halo_models import cli, units
-from halo_models.config import ConfigError, load
+from halo_models.config import DEFAULT_CONFIG, ConfigError, load, local_path
 from halo_models.rules import RuleError, check_start
 
 
 @pytest.fixture
-def cfg():
+def cfg(tmp_path, monkeypatch):
+    """The repo's models.toml, without this machine's models.local.toml."""
+    path = tmp_path / "repo.toml"
+    path.write_text(DEFAULT_CONFIG.read_text())
+    monkeypatch.setenv("HALO_CONFIG", str(path))
     return load()
 
 
@@ -141,3 +145,34 @@ def test_zsh_completion_lists_every_subcommand():
     block = text.split("commands=(", 1)[1].split("\n  )", 1)[0]
     listed = {line.strip().strip("'").split(":", 1)[0] for line in block.splitlines() if line.strip()}
     assert listed == {c for c in sub.choices if not c.startswith("_")}
+
+
+SERVICE = """[services.{}]
+description = "x"
+device = "gpu"
+port = 1
+health = "/"
+command = ["x", "{{port}}"]
+"""
+
+
+def test_local_file_is_merged_over_the_main_one(tmp_path):
+    path = write_config(tmp_path, SERVICE.format("a") + '[defaults]\nllm = "a"\n[profiles]\np = ["a"]\n')
+    local_path(path).write_text(SERVICE.format("b") + '[services.a]\noverride = true\nport = 2\n'
+                                '[defaults]\nllm = "b"\n[profiles]\nq = ["a", "b"]\n')
+    cfg = load(path)
+    assert (cfg.services["a"].port, cfg.services["a"].command) == (2, ["x", "2"])
+    assert cfg.services["a"].description == "x"
+    assert cfg.default_llm == "b"
+    assert cfg.profiles == {"p": ["a"], "q": ["a", "b"]}
+
+
+def test_local_file_errors(tmp_path):
+    path = write_config(tmp_path, SERVICE.format("a"))
+    local = local_path(path)
+    for text, error in ((SERVICE.format("a"), "already exists"),
+                        ("[services.b]\noverride = true\n", "nothing to override"),
+                        ("not toml", "models.local.toml")):
+        local.write_text(text)
+        with pytest.raises(ConfigError, match=error):
+            load(path)

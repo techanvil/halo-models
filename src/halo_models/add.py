@@ -1,4 +1,4 @@
-"""halo add: download a GGUF from Hugging Face and add it to models.toml, on Gufo where possible.
+"""halo add: download a GGUF from Hugging Face and add it to models.local.toml, on Gufo where possible.
 
 Routes, fastest first:
   1. a model in Gufo's own catalog: Gufo downloads it with its drafter and vision file
@@ -19,7 +19,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .config import Config, ConfigError, load
+from .config import Config, ConfigError, load, local_path
 
 HF = "https://huggingface.co"
 PORT = 8080
@@ -273,7 +273,7 @@ def installed_drafter(cfg: Config, repo: Repo) -> Path | None:
     return None
 
 
-# --- models.toml ---
+# --- models.local.toml ---
 
 def short_name(repo_id: str) -> str:
     return re.sub(r"-gguf$", "", repo_id.split("/")[-1].lower())
@@ -326,18 +326,26 @@ def render(name: str, description: str, source: str, command: list[list[str]], o
     return "\n".join(lines) + "\n"
 
 
-def append(path: Path, block: str) -> None:
-    """Add the block to models.toml, only if the result is a valid config."""
-    path = path.resolve()
+LOCAL_HEADER = """\
+# Models and settings for this machine only (not in git), merged over models.toml.
+# `halo add` appends here. To change a service from models.toml, repeat its [services.<name>] with
+# `override = true` and only the settings that differ.
+"""
+
+
+def append(config: Path, block: str) -> Path:
+    """Add the block to models.local.toml, only if the result is a valid config. Returns that file."""
+    path = local_path(config).resolve()
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".models-", suffix=".toml")
     try:
         with os.fdopen(fd, "w") as f:
-            f.write(path.read_text().rstrip("\n") + "\n\n" + block)
-        load(tmp)
-        shutil.copymode(path, tmp)
+            f.write((path.read_text() if path.exists() else LOCAL_HEADER).rstrip("\n") + "\n\n" + block)
+        load(config, local=tmp)
+        shutil.copymode(path if path.exists() else config, tmp)
         os.replace(tmp, path)
     finally:
         Path(tmp).unlink(missing_ok=True)
+    return path
 
 
 def opencode_entry(name: str, served: str, title: str, context: int, images: bool, thinks: bool) -> str:
@@ -414,7 +422,7 @@ def add(cfg: Config, spec: str, name: str | None = None, context: int | None = N
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
         raise ConfigError(f"service name {name!r}: use lowercase letters, digits and dashes")
     if name in cfg.services or name in cfg.profiles:
-        raise ConfigError(f"{name!r} is already in {cfg.path.name}; choose another name with --name")
+        raise ConfigError(f"{name!r} already exists; choose another name with --name")
     if context is not None and context < 1:
         raise ConfigError("--context must be a positive number of tokens")
 
@@ -486,8 +494,8 @@ def add(cfg: Config, spec: str, name: str | None = None, context: int | None = N
     if dry_run:
         print("Dry run: nothing was downloaded or changed.")
         return 0
-    append(cfg.path, block)
-    print(f"Added {name} to {cfg.path}. Start it with: halo switch {name}\n")
+    path = append(cfg.path, block)
+    print(f"Added {name} to {path}. Start it with: halo switch {name}\n")
     print("To use it in OpenCode, add this under provider local > models in opencode.jsonc:\n")
     print(opencode_entry(name, served, title, context, images, repo.thinks))
     return 0

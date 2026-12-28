@@ -3,7 +3,7 @@
 Runs the local model servers on a Strix Halo box (Ryzen AI Max+ 395, 128 GB, Framework Desktop):
 an LLM on the GPU, speech-to-text and voice cloning on the NPU, and Kokoro text-to-speech on the
 CPU. Each server is a systemd user service that `halo` starts from one config file,
-[`models.toml`](models.toml).
+[`models.toml`](models.toml), plus `models.local.toml` for this machine's own models and settings.
 
 This grew out of the R&D repo [`strix-halo-llm`](../strix-halo-llm), which keeps the benchmarks and
 the history of why each choice was made. Apps (such as `halo-assistant`) talk to these servers only
@@ -25,7 +25,7 @@ ln -s "$PWD/completions/_halo" ~/.zsh-completion/_halo
 rm -f ~/.zcompdump*; exec zsh
 ```
 
-Service and profile names come from `models.toml`; a new subcommand or flag must be added to `_halo`.
+Service and profile names come from the config files; a new subcommand or flag must be added to `_halo`.
 
 Model weights and engines live outside the repo in `~/.local/share/halo-models/` (~194 GB):
 `gufo/` (Gufo v0.45.0 and its models), `llama.cpp/`, `models/` (Qwen4 GGUFs for llama.cpp, Kokoro)
@@ -88,7 +88,7 @@ halo add owner/repo:UD-Q5_K_XL --name my-model --context 65536
 halo add owner/repo --dry-run                  # show the plan, change nothing
 ```
 
-It downloads the model, appends a service to `models.toml` and prints an entry for OpenCode's config.
+It downloads the model, appends a service to `models.local.toml` and prints an entry for OpenCode's config.
 It takes the first engine that works, fastest first:
 
 1. **Gufo's own catalog** (`gufo model list`): installed with its drafter and vision file.
@@ -110,6 +110,13 @@ podman), because the release archive has no extension SDK. The module goes to
 ## Changing things
 
 - **Change a model, or add one by hand:** edit `models.toml`, then `halo restart <name>`. Every start rewrites the units from the config.
+- **Keep a change to this machine:** put it in `models.local.toml`, which git ignores and `halo` merges over `models.toml`. New services go in as usual. To change an existing one, set `override = true` and only what differs; lists such as `command` are replaced whole:
+
+  ```toml
+  [services.kokoro]
+  override = true
+  env = { KOKORO_THREADS = "4" }
+  ```
 - **Add a cloned voice:** put `<name>.wav` (up to about 20 s, trimmed) and `<name>.txt` (its exact transcript) in `~/.local/share/halo-models/voices/`, then `halo restart tts-clone`. A transcript that doesn't match the audio makes Gufo produce noise. Only clone your own voice or that of someone who has agreed.
 - **Update Gufo:** it releases every few days.
   1. Download the new `gufo-vX.Y.Z-linux-x86_64.tar.gz` and its `.sha256`, and check it with `sha256sum --check`.

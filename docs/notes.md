@@ -17,7 +17,7 @@ Data Fabric errors, corrupt NPU results, and hang or reset ("data fabric sync fl
   - Hangs with the fabric clock held at its top level.
   - One reset under NPU-only load.
   - Holding the fabric clock (`pp_dpm_fclk`) helped some people; turning off "Eco Mode" in the BIOS helped one.
-- **Policy here:** keep heavy GPU and NPU work from overlapping. halo-models can't see requests, so this is the app's job. Speech-to-text and the LLMs are on the GPU, so only cloned voices (`tts-clone`) use the NPU: don't generate them while the GPU is working. Kokoro on the CPU can speak at any time.
+- **Policy here:** keep heavy GPU and NPU work from overlapping. halo-models can't see requests, so this is the app's job. Since 2026-12-30 no service here uses the NPU: the LLMs, speech-to-text and cloned voices are on the GPU, and Kokoro is on the CPU. This matters again if you add an NPU service or `--npu`.
 - No hardware errors have been seen on this machine so far (fabric clock on `auto`).
 
 ## NPU
@@ -25,7 +25,7 @@ Data Fabric errors, corrupt NPU results, and hang or reset ("data fabric sync fl
 - **It needs the IOMMU on** (the kernel default). With `amd_iommu=off` it fails with `err=-19`. Leaving the IOMMU on cost the LLM no measurable speed.
 - **It fits three hardware contexts;** a fourth fails with `CREATE_HWCTX err=-22`. Speed:
   - Speech-to-text: 0.55–0.9 s per 2–4 s command. It now runs on the GPU instead (see below).
-  - Cloned voice: about 1.6x real time.
+  - Cloned voice: about 1.6x real time. Also on the GPU now. On the NPU it needs two contexts: one, plus one more while it reads a new reference recording.
   - Having models loaded costs nothing; two requests at once share the NPU and each slows down.
 
 ## Speech-to-text: GPU or NPU
@@ -42,6 +42,23 @@ Data Fabric errors, corrupt NPU results, and hang or reset ("data fabric sync fl
 - With the LLM (a Qwen4 35B) busy, the slowest of 75 requests took 0.21 s, and each held the LLM up by roughly 0.1 s.
 - Memory: about 9.6 GiB on the NPU and 7.2 GiB on the GPU, measured in different ways.
 - To go back, add `--npu` to the command and set `device = "npu"`.
+
+## Text-to-speech: GPU, NPU or CPU
+
+`tts-clone` ran on the NPU until 2026-12-30. Medians of 4-6 runs with Gufo v0.45.0, streaming `pcm`, one short and one
+three-sentence text. "LLM writing" is a Qwen4 35B writing an essay throughout:
+
+| | Cloned voice, GPU | Kokoro, CPU |
+|---|---|---|
+| Speed, LLM idle | 4x real time (NPU: about 1.6x) | 10-11x |
+| Speed, LLM writing | 2.2x | 4.3x |
+| First audio data, LLM idle | 0.02 s | 0.27-0.43 s |
+| First audio data, LLM writing | 0.03-0.21 s | 0.6-1.0 s |
+| LLM while it speaks nonstop (92-98 t/s alone) | 42-48 t/s | 84-92 t/s |
+
+- The cloned voice always stayed ahead of playback. It used about 7.4 GiB of GPU memory.
+- Kokoro stays on the CPU: it's fast enough there and hardly slows the LLM. Gufo can't run it, and a GPU runtime for it is untested.
+- To put cloned voices back on the NPU, add `--npu` to the command and set `device = "npu"` and `npu_contexts = 2`.
 
 ## Context sizes
 

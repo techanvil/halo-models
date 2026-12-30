@@ -110,8 +110,7 @@ command = [
 
 [services.tts-clone]
 description = "Qwen3-TTS 1.7B Base: speaks in cloned voices from {voices}"
-device = "npu"
-npu_contexts = 2  # one, plus one more while it reads a new reference recording
+device = "gpu"  # about 2.5x faster than with --npu: see docs/notes.md
 port = 8084
 health = "/ready"
 clone_voices = true  # adds --voice/--voice-text/--voice-lang for each voices/<name>.wav + .txt
@@ -120,7 +119,6 @@ command = [
   "{gufo}", "serve", "tts",
   "--model", "qwen3-tts",
   "--served-model-name", "qwen3-tts-clone",
-  "--npu",
   "--host", "127.0.0.1", "--port", "{port}",
   "--no-download",
 ]

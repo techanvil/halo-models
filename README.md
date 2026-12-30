@@ -1,7 +1,7 @@
 # halo-models
 
 Runs the local model servers on a Strix Halo box (Ryzen AI Max+ 395, 128 GB, Framework Desktop):
-an LLM and speech-to-text on the GPU, voice cloning on the NPU, and Kokoro text-to-speech on the
+an LLM, speech-to-text and voice cloning on the GPU, and Kokoro text-to-speech on the
 CPU. Each server is a systemd user service that `halo` starts from one config file,
 [`models.toml`](models.toml), plus `models.local.toml` for this machine's own models and settings.
 
@@ -53,14 +53,14 @@ halo code                  # start the LLM if none is running, then OpenCode in 
 | `flash-next` | 8080 | GPU | Qwen3.8 Flash-Next on Gufo, slower, for hard problems (~86 GB) |
 | `qwen4-llamacpp` | 8080 | GPU | Qwen4 on llama.cpp Vulkan, fallback engine with a web UI |
 | `asr` | 8081 | GPU | Qwen3-ASR 1.7B speech-to-text (~7 GB) |
-| `tts-clone` | 8084 | NPU (2 contexts) | Qwen3-TTS 1.7B Base, speaks in the voices in `voices/` |
+| `tts-clone` | 8084 | GPU | Qwen3-TTS 1.7B Base, speaks in the voices in `voices/` (~7 GB) |
 | `kokoro` | 8085 | CPU | Kokoro-82M with British voices (`bm_george`, `bf_emma`, ...) |
 
 Profiles: `coding` (qwen4), `voice` (asr, kokoro, tts-clone), `assistant` (qwen4, asr, kokoro).
 
 `halo up` refuses to start something that would break a rule, before touching anything:
 - **One LLM at a time.** They share port 8080; use `halo switch`.
-- **The NPU fits three hardware contexts.** A fourth fails inside Gufo with `CREATE_HWCTX err=-22`. Voice cloning needs two: one, plus one more while it reads a new reference recording.
+- **The NPU fits three hardware contexts.** A fourth fails inside Gufo with `CREATE_HWCTX err=-22`. No service here uses the NPU now, so this only matters if you add one.
 - **No port in use by a server halo didn't start,** such as an old `serve-*.sh` from `strix-halo-llm`.
 
 Services are not enabled at boot, and they stop when you log out unless lingering is on

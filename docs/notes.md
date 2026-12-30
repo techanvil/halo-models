@@ -105,6 +105,22 @@ Measured the same way, with the server at 262,144:
 - It recalled every planted fact, with the same caveat as above.
 - Memory is tight at either size: the server shrinks its cache as the conversation grows. Speech-to-text takes about another 7 GiB, plus Kokoro (not tested together with Flash-Next), so avoid other memory-hungry work alongside it.
 
+### Muse Glimmer
+
+`muse-glimmer` uses 262,144 tokens; the model's maximum is 1,048,576. Measured on 2026-12-30 with Gufo v0.45.0 on the
+original model, one session, Python source, and Qwen4, speech-to-text and Kokoro loaded but idle. Each is a single cold read:
+
+| Conversation | Full re-read | Generation | Lowest available memory |
+|---|---|---|---|
+| 67k | 2.0 min | 51 t/s | 38 GiB |
+| 135k | 4.5 min | 42 t/s | 37 GiB |
+| 261k | 11.0 min | 34 t/s | 34 GiB |
+
+- That's about 8 times as long as Qwen4 takes at a similar size (81 s for 274k). Reading slows as the conversation grows: 569 t/s for the first 67k tokens, about 330 t/s between 135k and 261k.
+- It recalled all five planted facts at each size, with the same caveat as above.
+- Stopping or switching Muse loses its cache, so resuming a long session means a full re-read.
+- 524,288 is untested. It would take well over 20 minutes, as the second half reads more slowly than the first.
+
 ## Muse Glimmer 1.5
 
 A dense 30B model that did the coding benchmark in about a third of Qwen4's time, with a similar pass rate. Full results are in
@@ -113,9 +129,9 @@ A dense 30B model that did the coding benchmark in about a third of Qwen4's time
 - **No conversion needed:** it needs Gufo's extension (`halo extension muse_glimmer`) and runs Meta's INT4 safetensors as released (17 GB with the drafter).
 - **Thinking:** `low` for coding while you watch, `high` for unattended work (no failures in 31 runs, but about 2.7x slower). With no level given it uses its maximum, so set `--reasoning-effort low` on the server for clients that don't ask, or `#low` in OpenCode.
 - **Voice is better on Qwen4:** about 0.6 s for a whole reply against 2 s, and Muse announces what it's about to do before most tool calls, so the Echo speaks twice.
-- **It fits beside Qwen4:** with both, speech-to-text and Kokoro loaded, about 34 GiB was still available (Qwen4 at 524,288 tokens of context, Muse at 131,072 with two sessions). Long coding conversations with both loaded are untested. Flash-Next won't fit as well.
+- **It fits beside Qwen4:** with both, speech-to-text and Kokoro loaded, about 34 GiB was still available (Qwen4 at 524,288 tokens of context, Muse at 131,072 with two sessions). Reading a 261k-token conversation also left 34 GiB. Flash-Next won't fit as well.
 - **If it serves the Echo too, use `--sessions 2`.** With one session, a voice request waited up to 17 s for a coding reply to finish.
-- **Set up here** in `models.local.toml` on port 8086, in its own group so that it runs beside Qwen4: `halo up muse-glimmer` to start coding, `halo down muse-glimmer` afterwards. One session, because Qwen4 answers the Echo. Its context is 262,144 rather than Qwen4's 524,288 because a full re-read of that much would take it about 10 minutes (estimated).
+- **Set up here** in `models.local.toml` on port 8086, in its own group so that it runs beside Qwen4: `halo up muse-glimmer` to start coding, `halo down muse-glimmer` afterwards. One session, because Qwen4 answers the Echo. Its context is 262,144, half of Qwen4's, because it re-reads long conversations slowly: 11 minutes at that size (see [Context sizes](#muse-glimmer)).
 - **Uncensored version:** `halo switch muse-uncensored`, also on 8086, so only one of the two runs at a time; `halo switch muse-glimmer` swaps back. It's `electroglyph/Muse-Glimmer-1.5-30B-INT4-uncensored`, which needs no conversion, uses the original's drafter and was as fast in the coding benchmark. The original is still the default: it's Meta's own release and has been tested at `high`.
 - **It starts quickly:** 3 s with the files already in memory. Its author measured 7 s without.
 

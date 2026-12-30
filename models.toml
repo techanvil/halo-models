@@ -47,6 +47,9 @@ command = [
   "--no-download",
 ]
 
+# TODO: review whether this is still needed. Kept on 2026-12-30 as a fallback in case Gufo breaks, though it had only
+# been run once, briefly. Removing it frees 34 GB ({data}/models/qwen4-35b, which nothing else uses).
+# Keep the llama.cpp engine: `halo add` uses it for models Gufo can't run.
 [services.qwen4-llamacpp]
 description = "Qwen4 35B-A3B on llama.cpp Vulkan (fallback engine, web UI)"
 group = "llm"

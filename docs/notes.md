@@ -115,7 +115,8 @@ A dense 30B model that did the coding benchmark in about a third of Qwen4's time
 - **Voice is better on Qwen4:** about 0.6 s for a whole reply against 2 s, and Muse announces what it's about to do before most tool calls, so the Echo speaks twice.
 - **It fits beside Qwen4:** with both, speech-to-text and Kokoro loaded, about 34 GiB was still available (Qwen4 at 524,288 tokens of context, Muse at 131,072 with two sessions). Long coding conversations with both loaded are untested. Flash-Next won't fit as well.
 - **If it serves the Echo too, use `--sessions 2`.** With one session, a voice request waited up to 17 s for a coding reply to finish.
-- **Set up here** in `models.local.toml` on port 8086, outside the one-LLM-at-a-time rule: `halo up muse-glimmer` to start coding, `halo down muse-glimmer` afterwards. One session, because Qwen4 answers the Echo. Its context is 262,144 rather than Qwen4's 524,288 because a full re-read of that much would take it about 10 minutes (estimated).
+- **Set up here** in `models.local.toml` on port 8086, in its own group so that it runs beside Qwen4: `halo up muse-glimmer` to start coding, `halo down muse-glimmer` afterwards. One session, because Qwen4 answers the Echo. Its context is 262,144 rather than Qwen4's 524,288 because a full re-read of that much would take it about 10 minutes (estimated).
+- **Uncensored version:** `halo switch muse-uncensored`, also on 8086, so only one of the two runs at a time; `halo switch muse-glimmer` swaps back. It's `electroglyph/Muse-Glimmer-1.5-30B-INT4-uncensored`, which needs no conversion, uses the original's drafter and was as fast in the coding benchmark. The original is still the default: it's Meta's own release and has been tested at `high`.
 - **It starts quickly:** 3 s with the files already in memory. Its author measured 7 s without.
 
 ## Adapting a GGUF for Gufo

@@ -105,6 +105,19 @@ Measured the same way, with the server at 262,144:
 - It recalled every planted fact, with the same caveat as above.
 - Memory is tight at either size: the server shrinks its cache as the conversation grows. Speech-to-text takes about another 7 GiB, plus Kokoro (not tested together with Flash-Next), so avoid other memory-hungry work alongside it.
 
+## Muse Glimmer 1.5
+
+A dense 30B model that did the coding benchmark in about a third of Qwen4's time, with a similar pass rate. Full results are in
+`strix-halo-llm` (`docs/benchmarks.md`). Measured 2026-12-30 with Gufo v0.45.0.
+
+- **No conversion needed:** it needs Gufo's extension (`halo extension muse_glimmer`) and runs Meta's INT4 safetensors as released (17 GB with the drafter).
+- **Thinking:** `low` for coding while you watch, `high` for unattended work (no failures in 31 runs, but about 2.7x slower). With no level given it uses its maximum, so set `--reasoning-effort low` on the server for clients that don't ask, or `#low` in OpenCode.
+- **Voice is better on Qwen4:** about 0.6 s for a whole reply against 2 s, and Muse announces what it's about to do before most tool calls, so the Echo speaks twice.
+- **It fits beside Qwen4:** with both, speech-to-text and Kokoro loaded, about 34 GiB was still available (Qwen4 at 524,288 tokens of context, Muse at 131,072 with two sessions). Long coding conversations with both loaded are untested. Flash-Next won't fit as well.
+- **If it serves the Echo too, use `--sessions 2`.** With one session, a voice request waited up to 17 s for a coding reply to finish.
+- **Set up here** in `models.local.toml` on port 8086, outside the one-LLM-at-a-time rule: `halo up muse-glimmer` to start coding, `halo down muse-glimmer` afterwards. One session, because Qwen4 answers the Echo. Its context is 262,144 rather than Qwen4's 524,288 because a full re-read of that much would take it about 10 minutes (estimated).
+- **It starts quickly:** 3 s with the files already in memory. Its author measured 7 s without.
+
 ## Adapting a GGUF for Gufo
 
 Gufo only accepts certain tensor formats in each place, so it can refuse one quant of a model it supports, and

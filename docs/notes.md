@@ -60,6 +60,17 @@ three-sentence text. "LLM writing" is a Qwen4 35B writing an essay throughout:
 - Kokoro stays on the CPU: it's fast enough there and hardly slows the LLM. Gufo can't run it, and a GPU runtime for it is untested.
 - To put cloned voices back on the NPU, add `--npu` to the command and set `device = "npu"` and `npu_contexts = 2`.
 
+### Kokoro: speaking the first clause early
+
+Kokoro generates a whole piece of text before any of it can play, so its start time grows with the first sentence.
+For the voices in `KOKORO_SPLIT_VOICES` (`models.toml`), `pcm` requests start a first sentence of 60 characters or more with
+its first clause, if there's a comma or similar in a suitable place. Measured 2026-12-30:
+
+- **Gain:** through halo-assistant's speech bridge, a reply starting with a 106-character sentence began after 0.32 s instead of 0.68 s. Short replies are unchanged.
+- **Joins depend on the voice.** Over five sentences, the pitch just after the join, compared with the unsplit sentence, was 0-1.2 semitones higher for `bm_daniel`, 0.1-1.0 for `bf_emma` and 2.8-4.2 for `bm_george`, which would probably sound like a new sentence. Listen before adding a voice.
+- **Later sentences stay whole**, even when each comes as its own request: the server estimates when the audio it has sent stops playing. A new reply that interrupts another may therefore start unsplit.
+- **`wav` requests are never split:** they're only sent once complete.
+
 ## Context sizes
 
 ### Qwen4

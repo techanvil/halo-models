@@ -8,8 +8,9 @@ British voices (bf_*, bm_*) use espeak-ng's British English (en-gb) pronunciatio
 usage: python -I -m halo_models.kokoro_server --port 8085 --model-dir DIR   (binds 127.0.0.1)
 DIR holds kokoro-v1.0.onnx and voices-v1.0.bin (github.com/thewh1teagle/kokoro-onnx releases,
 model-files-v1.0). KOKORO_THREADS sets CPU threads (default 8).
+KOKORO_SPLIT_VOICES (comma-separated) lists voices that start a long first sentence with its first clause.
 """
-import argparse, io, json, os, re, sys, time, wave
+import argparse, io, json, os, re, sys, threading, time, wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
@@ -40,6 +41,56 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s+|(?<=[.!?][\"'\u2019)\]])\s+")
 
 def split_sentences(text):
     return [p.strip() for p in _SENTENCE_END.split(text) if p.strip()]
+
+
+# Kokoro generates a whole piece of text before any of it can play, so a long first sentence means a long
+# wait. Speaking its first clause separately halves that, but the join suits some voices better than others
+# (docs/notes.md), so only the voices in KOKORO_SPLIT_VOICES do it.
+SPLIT_VOICES = {v.strip() for v in os.environ.get("KOKORO_SPLIT_VOICES", "").split(",") if v.strip()}
+SPLIT_MIN_SENTENCE = 60  # characters
+SPLIT_MIN_CLAUSE = 20
+SENTENCE_PAUSE = 0.25  # seconds
+CLAUSE_PAUSE = 0.1  # on top of the silence Kokoro leaves around each piece
+_CLAUSE_END = re.compile(r"(?<=[,;:])\s+|(?<=\s[\u2013\u2014-])\s+")
+
+
+def split_first_clause(sentence):
+    """[first clause, rest], or [sentence] if it's short or has no good place to split."""
+    if len(sentence) >= SPLIT_MIN_SENTENCE:
+        for m in _CLAUSE_END.finditer(sentence):
+            head, tail = sentence[:m.start()], sentence[m.end():]
+            # The first clause has to last until the rest is ready, even with the CPU and memory busy.
+            if len(head) >= max(SPLIT_MIN_CLAUSE, len(tail) / 3) and len(tail) >= SPLIT_MIN_CLAUSE:
+                return [head, tail]
+    return [sentence]
+
+
+def pieces(text, voice, starts_reply):
+    """What to generate in turn, as (seconds of pause before it, text)."""
+    out = [(SENTENCE_PAUSE if i else 0, s) for i, s in enumerate(split_sentences(text))]
+    if out and starts_reply and voice in SPLIT_VOICES:
+        head, *rest = split_first_clause(out[0][1])
+        out[:1] = [(0, head), *((CLAUSE_PAUSE, r) for r in rest)]
+    return out
+
+
+class Playback:
+    """Estimates when the streamed audio stops playing. The speech bridge sends each sentence of a reply
+    as its own request, and only the first one keeps anybody waiting."""
+
+    def __init__(self):
+        self._ends, self._lock = 0.0, threading.Lock()
+
+    def playing(self):
+        with self._lock:
+            return time.monotonic() < self._ends
+
+    def add(self, seconds):
+        with self._lock:
+            self._ends = max(self._ends, time.monotonic()) + seconds
+
+
+PLAYBACK = Playback()
 
 
 def lang_for(voice):
@@ -84,10 +135,11 @@ class Handler(BaseHTTPRequestHandler):
 
             # One sentence at a time, so playback starts after the first sentence rather than after
             # the whole text (kokoro-onnx's own streaming only splits at ~510 phonemes).
-            pause = np.zeros(int(0.25 * 24000), dtype=np.float32)
-            for i, sentence in enumerate(split_sentences(text)):
-                samples, _sr = MODEL.create(sentence, voice=voice, speed=speed, lang=lang)
-                self.wfile.write(pcm16(np.concatenate([pause, samples]) if i else samples)); self.wfile.flush()
+            for pause, piece in pieces(text, voice, starts_reply=not PLAYBACK.playing()):
+                samples, sr = MODEL.create(piece, voice=voice, speed=speed, lang=lang)
+                samples = np.concatenate([np.zeros(int(pause * sr), dtype=np.float32), samples])
+                self.wfile.write(pcm16(samples)); self.wfile.flush()
+                PLAYBACK.add(len(samples) / sr)
             return
         samples, sr = MODEL.create(text, voice=voice, speed=speed, lang=lang)
         buf = io.BytesIO()

@@ -128,7 +128,8 @@ description = "Kokoro-82M text-to-speech, British voices (OpenAI /v1/audio/speec
 device = "cpu"
 port = 8085
 health = "/ready"
-env = { KOKORO_THREADS = "8" }
+# KOKORO_SPLIT_VOICES: voices that start a long first sentence with its first clause, to speak sooner.
+env = { KOKORO_THREADS = "8", KOKORO_SPLIT_VOICES = "bm_daniel" }
 command = [
   "{python}", "-I", "-m", "halo_models.kokoro_server",
   "--port", "{port}",

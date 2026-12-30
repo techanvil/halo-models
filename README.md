@@ -27,7 +27,7 @@ rm -f ~/.zcompdump*; exec zsh
 
 Service and profile names come from the config files; a new subcommand or flag must be added to `_halo`.
 
-Model weights and engines live outside the repo in `~/.local/share/halo-models/` (~194 GB):
+Model weights and engines live outside the repo in `~/.local/share/halo-models/` (~159 GB):
 `gufo/` (Gufo v0.45.0 and its models), `llama.cpp/`, `models/` (Qwen4 GGUFs for llama.cpp, Kokoro)
 and `voices/` (cloned voice recordings: personal data, never in git).
 
@@ -37,7 +37,7 @@ and `voices/` (cloned voice recordings: personal data, never in git).
 halo up assistant          # start a profile or services, wait until each answers its health check
 halo up asr kokoro
 halo status                # every service: state, port, device, health; NPU contexts and GPU memory
-halo switch flash-next     # replace the running LLM (they share :8080)
+halo switch qwen4-llamacpp # replace the running LLM (they share :8080)
 halo down                  # stop everything halo started (or: halo down asr)
 halo restart tts-clone     # e.g. after adding a cloned voice
 halo logs asr -f           # journalctl for one service
@@ -50,7 +50,6 @@ halo code                  # start the LLM if none is running, then OpenCode in 
 | Service | Port | Device | What |
 |---|---|---|---|
 | `qwen4` | 8080 | GPU | Qwen4 35B-A3B on Gufo, the default LLM (~32 GB) |
-| `flash-next` | 8080 | GPU | Qwen3.8 Flash-Next on Gufo, slower, for hard problems (~86 GB) |
 | `qwen4-llamacpp` | 8080 | GPU | Qwen4 on llama.cpp Vulkan, fallback engine with a web UI |
 | `asr` | 8081 | GPU | Qwen3-ASR 1.7B speech-to-text (~7 GB) |
 | `tts-clone` | 8084 | GPU | Qwen3-TTS 1.7B Base, speaks in the voices in `voices/` (~7 GB) |
@@ -73,7 +72,7 @@ None of them has an API key, and CORS allows all origins.
 
 - **LLM**, `http://127.0.0.1:8080/v1`: OpenAI-compatible chat completions with tool calls; Gufo is also Anthropic-compatible.
   - Every LLM answers to `local-llm`, so an app that uses that name follows `halo switch`.
-  - Each also has its own name, such as `qwen4-35b-a3b` or `qwen3.8-flash-next`. Gufo rejects the name of a model that isn't running.
+  - Each also has its own name, such as `qwen4-35b-a3b`. Gufo rejects the name of a model that isn't running.
   - Thinking is set per request with `reasoning_effort`: `none` or `low` for voice, `low` for coding.
   - Prompt caching is automatic: keep the start of the prompt stable.
 - **Speech-to-text**, `POST :8081/v1/audio/transcriptions`: model `qwen3-asr-1.7b`. Takes WAV, FLAC, MP3, Ogg, WebM or M4A. Live audio streams over `/v1/realtime`.

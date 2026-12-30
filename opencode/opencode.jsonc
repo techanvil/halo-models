@@ -42,32 +42,6 @@
             "context": 524288,
             "output": 32768
           }
-        },
-        // Slower, stronger model for hard problems: needs `halo switch flash-next`
-        "flash-next": {
-          "modelID": "qwen3.8-flash-next",
-          "name": "Qwen3.8 Flash-Next (local, hard problems)",
-          "capabilities": {
-            "tools": true,
-            "freeform": [],
-            "input": ["text", "image"],
-            "output": ["text"],
-            "reasoning": { "supported": true }
-          },
-          "variants": [
-            { "id": "none", "body": { "reasoning_effort": "none" } },
-            { "id": "low", "body": { "reasoning_effort": "low" } },
-            { "id": "high", "body": { "reasoning_effort": "high" } },
-            { "id": "xhigh", "body": { "reasoning_effort": "xhigh" } }
-          ],
-          "compatibility": {
-            "reasoningField": "reasoning_content",
-            "maxTokensField": "max_tokens"
-          },
-          "limit": {
-            "context": 262144,
-            "output": 32768
-          }
         }
       }
     }

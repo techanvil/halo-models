@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import shutil
 import subprocess
@@ -194,15 +193,6 @@ def cmd_code(cfg: Config, a) -> int:
             print(f"Using the server already on :{llm.port} (not started by halo).", file=sys.stderr)
         elif start(cfg, [llm]):
             return 1
-        port = llm.port
-    else:
-        port = llms[0].port
-    models = get(f"http://127.0.0.1:{port}/v1/models")
-    served = json.loads(models)["data"][0]["id"] if models else ""
-    if served == "qwen3.8-flash-next":
-        print("The server is running Qwen3.8 Flash-Next: pick local/flash-next with /models in OpenCode.",
-              file=sys.stderr)
-        time.sleep(2)
     os.execvp("opencode", ["opencode", *a.args])
 
 

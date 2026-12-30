@@ -47,26 +47,6 @@ command = [
   "--no-download",
 ]
 
-[services.flash-next]
-description = "Qwen3.8 Flash-Next on Gufo (slower, for hard problems; ~86 GB)"
-group = "llm"
-device = "gpu"
-port = 8080
-health = "/health"
-start_timeout = 600
-env = { GUFO_MODELS_DIR = "{data}/gufo/models" }
-command = [
-  "{gufo}", "serve", "llm",
-  "--model", "flash-next-q4",
-  "--served-model-name", "qwen3.8-flash-next",
-  "--served-model-name", "local-llm",
-  "--speculative", "dflash2",
-  "--context", "262144",
-  "--sessions", "1",
-  "--host", "127.0.0.1", "--port", "{port}",
-  "--no-download",
-]
-
 [services.qwen4-llamacpp]
 description = "Qwen4 35B-A3B on llama.cpp Vulkan (fallback engine, web UI)"
 group = "llm"

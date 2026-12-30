@@ -17,7 +17,7 @@ def cfg(tmp_path, monkeypatch):
 
 
 def test_repo_config_loads(cfg):
-    assert {"qwen4", "flash-next", "qwen4-llamacpp", "asr", "tts-clone", "kokoro"} <= set(cfg.services)
+    assert {"qwen4", "qwen4-llamacpp", "asr", "tts-clone", "kokoro"} <= set(cfg.services)
     assert cfg.default_llm == "qwen4"
     qwen4 = cfg.services["qwen4"]
     assert "{" not in " ".join(qwen4.command)
@@ -49,8 +49,8 @@ def test_rules_allow_voice_profile(cfg):
 
 
 def test_rules_refuse_second_llm(cfg):
-    with pytest.raises(RuleError, match="halo switch flash-next"):
-        check_start(cfg, [cfg.services["qwen4"]], [cfg.services["flash-next"]])
+    with pytest.raises(RuleError, match="halo switch qwen4-llamacpp"):
+        check_start(cfg, [cfg.services["qwen4"]], [cfg.services["qwen4-llamacpp"]])
 
 
 def test_rules_ignore_already_running(cfg):
@@ -135,7 +135,7 @@ def test_names_for_completion(cfg, capsys):
     assert names("all") == set(cfg.services) | set(cfg.profiles)
     assert names("services") == set(cfg.services)
     assert names("llms") == {s.name for s in cfg.services.values() if s.group == "llm"}
-    assert {"qwen4", "flash-next"} <= names("llms")
+    assert {"qwen4", "qwen4-llamacpp"} <= names("llms")
 
 
 def test_zsh_completion_lists_every_subcommand():

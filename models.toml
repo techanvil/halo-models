@@ -96,8 +96,7 @@ command = [
 
 [services.asr]
 description = "Qwen3-ASR 1.7B speech-to-text (OpenAI /v1/audio/transcriptions)"
-device = "npu"
-npu_contexts = 1
+device = "gpu"  # 5-7x faster than with --npu, and uses less memory: see docs/notes.md
 port = 8081
 health = "/ready"
 env = { GUFO_MODELS_DIR = "{data}/gufo/models" }
@@ -105,7 +104,6 @@ command = [
   "{gufo}", "serve", "asr",
   "--model", "qwen3-asr",
   "--served-model-name", "qwen3-asr-1.7b",
-  "--npu",
   "--host", "127.0.0.1", "--port", "{port}",
   "--no-download",
 ]

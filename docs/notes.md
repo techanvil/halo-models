@@ -17,16 +17,31 @@ Data Fabric errors, corrupt NPU results, and hang or reset ("data fabric sync fl
   - Hangs with the fabric clock held at its top level.
   - One reset under NPU-only load.
   - Holding the fabric clock (`pp_dpm_fclk`) helped some people; turning off "Eco Mode" in the BIOS helped one.
-- **Policy here:** keep heavy GPU and NPU work from overlapping. halo-models can't see requests, so this is the app's job. A voice pipeline should run speech-to-text (NPU), then the LLM (GPU), then speech. Kokoro on the CPU can speak while the GPU works; cloned voices (NPU) shouldn't.
+- **Policy here:** keep heavy GPU and NPU work from overlapping. halo-models can't see requests, so this is the app's job. Speech-to-text and the LLMs are on the GPU, so only cloned voices (`tts-clone`) use the NPU: don't generate them while the GPU is working. Kokoro on the CPU can speak at any time.
 - No hardware errors have been seen on this machine so far (fabric clock on `auto`).
 
 ## NPU
 
 - **It needs the IOMMU on** (the kernel default). With `amd_iommu=off` it fails with `err=-19`. Leaving the IOMMU on cost the LLM no measurable speed.
 - **It fits three hardware contexts;** a fourth fails with `CREATE_HWCTX err=-22`. Speed:
-  - Speech-to-text: 0.55–0.9 s per 2–4 s command.
+  - Speech-to-text: 0.55–0.9 s per 2–4 s command. It now runs on the GPU instead (see below).
   - Cloned voice: about 1.6x real time.
   - Having models loaded costs nothing; two requests at once share the NPU and each slows down.
+
+## Speech-to-text: GPU or NPU
+
+`asr` ran on the NPU until 2026-12-30. Median times for Qwen3-ASR 1.7B with Gufo v0.45.0, on speech made with Kokoro:
+
+| Clip | NPU, idle | GPU, LLM idle | GPU, LLM writing | GPU, LLM reading 25k tokens |
+|---|---|---|---|---|
+| 1.9 s | 0.57 s | 0.08 s | 0.13 s | 0.13 s |
+| 4.0 s | 0.80 s | 0.10 s | 0.17 s | 0.18 s |
+| 8.7 s | 1.55 s | 0.24 s | not tested | not tested |
+
+- The transcripts were identical. After a minute idle, the 4.0 s clip took 0.91 s on the NPU and 0.11 s on the GPU.
+- With the LLM (a Qwen4 35B) busy, the slowest of 75 requests took 0.21 s, and each held the LLM up by roughly 0.1 s.
+- Memory: about 9.6 GiB on the NPU and 7.2 GiB on the GPU, measured in different ways.
+- To go back, add `--npu` to the command and set `device = "npu"`.
 
 ## Context sizes
 
@@ -60,7 +75,7 @@ Measured the same way, with the server at 262,144:
 | 256k | 154 s | 74 t/s | 21.3 GiB |
 
 - It recalled every planted fact, with the same caveat as above.
-- Memory is tight at either size: the server shrinks its cache as the conversation grows. Speech-to-text and Kokoro take roughly another 4 GiB (estimated, not tested together), so avoid other memory-hungry work alongside it.
+- Memory is tight at either size: the server shrinks its cache as the conversation grows. Speech-to-text takes about another 7 GiB, plus Kokoro (not tested together with Flash-Next), so avoid other memory-hungry work alongside it.
 
 ## Adapting a GGUF for Gufo
 

@@ -1,7 +1,7 @@
 # halo-models
 
 Runs the local model servers on a Strix Halo box (Ryzen AI Max+ 395, 128 GB, Framework Desktop):
-an LLM on the GPU, speech-to-text and voice cloning on the NPU, and Kokoro text-to-speech on the
+an LLM and speech-to-text on the GPU, voice cloning on the NPU, and Kokoro text-to-speech on the
 CPU. Each server is a systemd user service that `halo` starts from one config file,
 [`models.toml`](models.toml), plus `models.local.toml` for this machine's own models and settings.
 
@@ -52,7 +52,7 @@ halo code                  # start the LLM if none is running, then OpenCode in 
 | `qwen4` | 8080 | GPU | Qwen4 35B-A3B on Gufo, the default LLM (~32 GB) |
 | `flash-next` | 8080 | GPU | Qwen3.8 Flash-Next on Gufo, slower, for hard problems (~86 GB) |
 | `qwen4-llamacpp` | 8080 | GPU | Qwen4 on llama.cpp Vulkan, fallback engine with a web UI |
-| `asr` | 8081 | NPU (1 context) | Qwen3-ASR 1.7B speech-to-text |
+| `asr` | 8081 | GPU | Qwen3-ASR 1.7B speech-to-text (~7 GB) |
 | `tts-clone` | 8084 | NPU (2 contexts) | Qwen3-TTS 1.7B Base, speaks in the voices in `voices/` |
 | `kokoro` | 8085 | CPU | Kokoro-82M with British voices (`bm_george`, `bf_emma`, ...) |
 

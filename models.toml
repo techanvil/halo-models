@@ -162,6 +162,8 @@ command = [
   "--service", "lfm3=tts-lfm3", "--service", "clone=tts-clone",
   "--voices", "{voices}",
   "--state", "{data}/current-voice",
+  "--transcribe", "8081",  # so somebody can be cloned by talking to an assistant that sends its speech here
+  "--cleaner", "{data}/deep-filter",  # takes the noise out of those recordings; without it they stay as they are
   "--default", "lfm3-female",
   "--fallback", "bm_daniel",
 ]

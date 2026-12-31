@@ -85,6 +85,15 @@ None of them has an API key, and CORS allows all origins.
 - **Any voice**, `POST :8089/v1/audio/speech`: `{"input", "voice", "response_format": "wav"|"pcm"}`, passed on to whichever server has that voice.
   - `"voice": "current"` follows `halo voice`. The choice survives restarts.
   - Over HTTP (send `Content-Type: application/json`): `GET /voices` lists the voices with what each is like. `POST /voice` with `{"voice": "lfm3-male"}` changes it, and takes loose names such as "the storyteller". `POST /voices` with `name`, `description` and optionally `text` makes one, like `halo voice create`, and switches to it.
+  - **Cloning by talking:** `:8089/v1/audio/transcriptions` passes speech on to speech-to-text. After `POST /voices/listen` with a `name` (and `"replace": true` to redo a recording), it keeps what it hears for up to 90 s. `POST /voices/clone` with `{}` then makes that a voice and switches to it, or answers 409 if there's less than 6 s of speech so far. Otherwise it keeps no audio. halo-assistant uses this for "clone my voice".
+    - DeepFilterNet takes the background noise out first, by 20 dB at most, as a clone copies it. The untouched recording stays in `voices/originals/`. Without DeepFilterNet or ffmpeg, the recording is used as it is, and the log says so.
+    - To install DeepFilterNet (36 MB; it runs in an empty container without network, and only if its checksum matches):
+
+      ```
+      mkdir -p ~/.local/share/halo-models/deep-filter && cd ~/.local/share/halo-models/deep-filter
+      curl -L -o deep-filter https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-x86_64-unknown-linux-musl
+      chmod +x deep-filter
+      ```
   - If a voice's server isn't running, Kokoro's `bm_daniel` speaks instead.
   - `tts-lfm3` and `tts-clone` run only while the current voice needs them: changing the voice starts one and stops the other, in 1-3 s. So asking for one of their voices by name works only while its server is running.
 - **Cloned voices**, `POST :8084/v1/audio/speech`: `voice` is a name from `GET /v1/audio/voices`. `response_format` is `wav`, or `pcm` for streaming.

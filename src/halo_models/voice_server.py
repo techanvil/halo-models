@@ -6,19 +6,24 @@ which one is current, so apps can ask for the voice "current" and follow `halo v
   POST /voice             {"voice": "lfm3-female"} makes it current, for good. "the storyteller" will do too
   GET  /voices            {"voice": the current one, "voices": [{"name", "about"}]}
   POST /voices            {"name", "description", "text" (optional)} makes a voice (about 10 s) and makes it current
+  POST /v1/audio/transcriptions   passed on to the speech-to-text server
+  POST /voices/listen     {"name", "replace" (optional)} keeps the speech transcribed from now on, to clone it
+  POST /voices/clone      {} makes that a voice and makes it current; 409 if there isn't enough speech yet
   GET  /v1/audio/voices   GET /v1/models   GET /ready
 
 Servers given with --service run only while the current voice needs them: changing the voice starts one and
 stops the others. If a voice's server isn't running or fails, --fallback speaks instead. The silence before a
 reply is cut.
 usage: python -I -m halo_models.voice_server --port 8089 --backend kokoro=8085 --backend lfm3=8088
-           --service lfm3=tts-lfm3 --voices DIR --state FILE --default VOICE --fallback VOICE   (binds 127.0.0.1)
+           --service lfm3=tts-lfm3 --voices DIR --state FILE --default VOICE --fallback VOICE
+           --transcribe 8081 --cleaner DIR   (binds 127.0.0.1)
 """
-import argparse, array, http.client, io, json, os, re, subprocess, sys, threading, time, urllib.request, wave
+import argparse, array, http.client, io, json, os, re, subprocess, sys, threading, time, urllib.error, urllib.request, wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .playback import Playback
+from .recorder import ENOUGH, Recorder
 
 RATE = 24000
 CURRENT = "current"
@@ -35,6 +40,10 @@ MAX_CUT = RATE  # give up looking after a second
 
 
 class Unavailable(Exception):
+    pass
+
+
+class TooShort(Exception):
     pass
 
 
@@ -64,6 +73,11 @@ def words(text):
 FILLER = words("the a an my voice voices one please use to of with and in who like sounding person")
 
 
+def plain(name):
+    """A voice's name as it is stored."""
+    return "-".join(re.findall(r"[a-z0-9]+", name.lower()))
+
+
 def halo(*args):
     """Start or stop a server. Raises Unavailable with halo's own message."""
     r = subprocess.run([sys.executable, "-I", "-m", "halo_models.cli", *args], capture_output=True, text=True)
@@ -73,11 +87,14 @@ def halo(*args):
 
 
 class Voices:
-    def __init__(self, backends, state, default, fallback, services=None, recordings=None, halo=halo):
+    def __init__(self, backends, state, default, fallback, services=None, recordings=None, halo=halo,
+                 asr=None, cleaner=None):
         self.backends, self.state = backends, Path(state)  # {kind: port}
         self.default, self.fallback = default, fallback
         self.services, self.halo = services or {}, halo  # {kind: halo's name for it}, those started when needed
         self.recordings = Path(recordings) if recordings else None
+        self.asr, self.recorder = asr, Recorder()  # asr: the speech-to-text server's port
+        self.cleaner = Path(cleaner) if cleaner else None  # folder with DeepFilterNet
         self._switching = threading.Lock()
         self._known, self._lock = {}, threading.Lock()  # {voice: (kind, the server's own name for it)}
 
@@ -157,7 +174,7 @@ class Voices:
 
     def make(self, name, description, text=None):
         """Record a voice from its description and make it current."""
-        name = "-".join(re.findall(r"[a-z0-9]+", name.lower()))
+        name = plain(name)
         if not name or not description.strip():
             raise Unavailable("a voice needs a name and a description")
         if name in self.available():
@@ -166,14 +183,59 @@ class Voices:
         self.set_current(name)
         return name
 
-    def prepare(self, voice):
-        """Have the voice's server running with the voice loaded, and stop the others."""
+    def listen(self, name, replace=False):
+        """Get ready to clone whoever speaks next."""
+        name = plain(name)
+        if not name or name in ("create", "remove", CURRENT):
+            raise Unavailable("the voice needs a name")
+        if not self.recordings or not self.asr:
+            raise Unavailable("this server can't record voices")
+        if name in self.available():
+            try:
+                ours = json.loads((self.recordings / f"{name}.json").read_text()).get("recorded")
+            except (OSError, ValueError, AttributeError):
+                ours = False
+            if not ours:
+                raise Unavailable(f"there is already a voice {name!r} ({self.about(name)}), which can't be replaced. "
+                                  "Use another name")
+            if not replace:
+                raise Unavailable(f"there is already a recording {name!r}. Use another name, or replace it")
+        self.recorder.listen(name)
+        return name
+
+    def clone(self):
+        """Make a voice of what was said since listen(), and make it current."""
+        name, seconds = self.recorder.wanted(), self.recorder.seconds()
+        if not name:
+            raise Unavailable("no recording was started, or it took too long")
+        if seconds < ENOUGH:
+            raise TooShort(f"only {seconds:.0f} seconds of speech so far; {ENOUGH:.0f} are needed")
+        self.recorder.save(self.recordings, f"The cloned voice of a real person, recorded on {time.strftime('%-d %B %Y')}",
+                           self.cleaner)
+        self.set_current(name, reload=True)
+        return name
+
+    def transcribe(self, content_type, body):
+        """The speech-to-text server's (status, content type, answer)."""
+        req = urllib.request.Request(f"http://127.0.0.1:{self.asr}/v1/audio/transcriptions", body,
+                                     {"Content-Type": content_type})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                status, kind, reply = r.status, r.headers.get("Content-Type", "application/json"), r.read()
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.headers.get("Content-Type", "application/json"), e.read()
+        self.recorder.hear(content_type, body, reply)
+        return status, kind, reply
+
+    def prepare(self, voice, reload=False):
+        """Have the voice's server running with the voice loaded. reload: its recording may have changed."""
         kind, name = self._known[voice]
         if kind in self.services:
             loaded = self._loaded(kind)
             if loaded is None:
                 self.halo("up", self.services[kind])
-            elif name not in loaded:  # recorded since it started
+            elif reload or name not in loaded:  # recorded since it started
                 self.halo("restart", self.services[kind])
 
     def stop_others(self, voice):
@@ -192,12 +254,12 @@ class Voices:
             except Unavailable as e:
                 print(e, file=sys.stderr, flush=True)
 
-    def set_current(self, voice):
+    def set_current(self, voice, reload=False):
         with self._switching:
             voices = self.available()
             if voice not in voices:
                 raise Unavailable(f"no voice {voice!r}; available: {', '.join(voices) or 'none'}")
-            self.prepare(voice)
+            self.prepare(voice, reload)
             self._save(voice)
             self.stop_others(voice)
 
@@ -256,15 +318,34 @@ class Handler(BaseHTTPRequestHandler):
                                     "voices": [{"name": v, "about": self.voices.about(v)} for v in names]})
         self._json(404, {"error": "not found"})
 
+    def _transcribe(self):
+        if not self.voices.asr:
+            return self._json(404, {"error": "not found"})
+        if "Content-Length" not in self.headers:
+            return self._json(411, {"error": "send Content-Length"})
+        try:
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            status, kind, reply = self.voices.transcribe(self.headers.get("Content-Type", ""), body)
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            return self._json(502, {"error": f"speech-to-text isn't answering: {e}"})
+        self.send_response(status); self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(reply))); self.end_headers(); self.wfile.write(reply)
+
     def do_POST(self):
+        if self.path == "/v1/audio/transcriptions":
+            return self._transcribe()
         try:
             req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-            if self.path in ("/voice", "/voices"):
+            if self.path in ("/voice", "/voices", "/voices/listen", "/voices/clone"):
                 # Browsers ask first before sending this type to another site, and get no permission. So a web page
                 # can't change or make voices.
                 if self.headers.get_content_type() != "application/json":
                     return self._json(415, {"error": "send Content-Type: application/json"})
-                if self.path == "/voice":
+                if self.path == "/voices/listen":
+                    return self._json(200, {"name": self.voices.listen(req["name"], req.get("replace") is True)})
+                if self.path == "/voices/clone":
+                    voice = self.voices.clone()
+                elif self.path == "/voice":
                     voice = self.voices.find(req["voice"])
                     self.voices.set_current(voice)
                 else:
@@ -277,6 +358,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("response_format must be wav or pcm")
         except Unavailable as e:
             return self._json(404, {"error": str(e)})
+        except TooShort as e:
+            return self._json(409, {"error": str(e)})
         except (ValueError, KeyError, TypeError, AttributeError) as e:
             return self._json(400, {"error": f"bad request: {e!r}"})
         try:
@@ -322,6 +405,8 @@ def main():
     p.add_argument("--service", action="append", default=[], metavar="KIND=NAME",
                    help="halo service to run only while the current voice needs it")
     p.add_argument("--voices", help="folder of recordings for cloned voices")
+    p.add_argument("--transcribe", type=int, metavar="PORT", help="speech-to-text server, for cloning by talking")
+    p.add_argument("--cleaner", metavar="DIR", help="folder with DeepFilterNet, to take the noise out of recordings")
     p.add_argument("--state", required=True, help="file that remembers the current voice")
     p.add_argument("--default", required=True, help="the current voice until one is chosen")
     p.add_argument("--fallback", required=True, help="speaks when the wanted voice can't")
@@ -333,7 +418,7 @@ def main():
             p.error(f"--backend {b}: expected KIND=PORT with KIND one of {', '.join(KINDS)}")
         backends[kind] = int(port)
     services = dict(s.split("=", 1) for s in a.service)
-    voices = Voices(backends, a.state, a.default, a.fallback, services, a.voices)
+    voices = Voices(backends, a.state, a.default, a.fallback, services, a.voices, asr=a.transcribe, cleaner=a.cleaner)
     threading.Thread(target=voices.start, daemon=True).start()
     print(f"Voices on http://127.0.0.1:{a.port}, current: {voices.current()}", flush=True)
     make_server(a.port, voices).serve_forever()

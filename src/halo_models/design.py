@@ -115,5 +115,5 @@ def remove(voices: Path, name: str) -> None:
     f = files(voices, name)
     if not f["json"].exists():
         raise ConfigError(f"no voice {name!r} made by `halo voice create` (recordings of your own are in {voices})")
-    for path in f.values():
+    for path in (*f.values(), voices / "originals" / f"{name}.wav"):  # the last: if it was cloned by talking
         path.unlink(missing_ok=True)

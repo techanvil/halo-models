@@ -25,7 +25,8 @@ ln -s "$PWD/completions/_halo" ~/.zsh-completion/_halo
 rm -f ~/.zcompdump*; exec zsh
 ```
 
-Service and profile names come from the config files; a new subcommand or flag must be added to `_halo`.
+Service and profile names come from the config files. `halo up` offers only what is stopped and
+`halo down` only what is running; a partly running profile appears in both. A new subcommand or flag must be added to `_halo`.
 
 Model weights and engines live outside the repo in `~/.local/share/halo-models/` (~159 GB):
 `gufo/` (Gufo v0.45.0 and its models), `llama.cpp/`, `models/` (Qwen4 GGUFs for llama.cpp, Kokoro)

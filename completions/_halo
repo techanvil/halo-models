@@ -2,7 +2,7 @@
 # zsh completion for halo. Service and profile names come from models.toml via `halo _names`;
 # subcommands and flags are listed here (tests check that no subcommand is missing).
 
-# _halo_names all|services|llms|voices: offer names not already on the command line.
+# _halo_names all|running|stopped|services|llms|voices: offer names not already on the command line.
 # Callers put a space before it so _arguments does not insert its own options ahead of $1.
 _halo_names() {
   local -a names cfg
@@ -44,7 +44,9 @@ _halo() {
       curcontext="${curcontext%:*}-$cmd:"
       local -a help=('(- *)'{-h,--help}'[show help]')
       case $cmd in
-        up|down|restart|unit) _arguments $help '*:name: _halo_names all' ;;
+        up) _arguments $help '*:name: _halo_names stopped' ;;
+        down) _arguments $help '*:name: _halo_names running' ;;
+        restart|unit) _arguments $help '*:name: _halo_names all' ;;
         voice) _arguments $help '1:voice: _halo_names voices' ;;
         switch) _arguments $help '1:LLM: _halo_names llms' ;;
         logs)

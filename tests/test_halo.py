@@ -138,6 +138,19 @@ def test_names_for_completion(cfg, capsys):
     assert {"qwen4", "qwen4-llamacpp"} <= names("llms")
 
 
+def test_names_by_state_for_completion(tmp_path, monkeypatch, capsys):
+    path = write_config(tmp_path, "".join(SERVICE.format(n) for n in "abc") + '[defaults]\nllm = "a"\n'
+                        '[profiles]\nup = ["a"]\nmixed = ["a", "b"]\ndown = ["b", "c"]\n')
+    monkeypatch.setattr(cli, "unit_state", lambda s: "active" if s.name == "a" else "inactive")
+
+    def names(kind):
+        assert cli.main(["--config", str(path), "_names", kind]) == 0
+        return {line.split(":", 1)[0] for line in capsys.readouterr().out.splitlines()}
+
+    assert names("running") == {"a", "up", "mixed"}
+    assert names("stopped") == {"b", "c", "mixed", "down"}
+
+
 def test_zsh_completion_lists_every_subcommand():
     parser = cli.build_parser()
     sub = next(a for a in parser._actions if a.dest == "cmd")

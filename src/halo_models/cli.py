@@ -240,9 +240,17 @@ def cmd_names(cfg: Config, a) -> int:
         for name in voice(cfg)["voices"]:
             print(f"{name}:voice")
         return 0
-    names = {s.name: s.description for s in cfg.services.values() if a.kind != "llms" or s.group == "llm"}
-    if a.kind == "all":
-        names |= {prof: f"profile: {', '.join(members)}" for prof, members in cfg.profiles.items()}
+    services = list(cfg.services.values())
+    if a.kind == "llms":
+        services = [s for s in services if s.group == "llm"]
+    elif a.kind in ("running", "stopped"):
+        active = running(cfg)
+        services = [s for s in services if (s in active) == (a.kind == "running")]
+    names = {s.name: s.description for s in services}
+    if a.kind in ("all", "running", "stopped"):
+        # A partly running profile is offered as both running and stopped.
+        names |= {prof: f"profile: {', '.join(members)}" for prof, members in cfg.profiles.items()
+                  if a.kind == "all" or any(s in services for s in cfg.resolve([prof]))}
     for name, description in names.items():
         print(f"{name}:{description}")
     return 0
@@ -286,7 +294,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(fn=cmd_extension)
     # For shell completion; without help= it stays out of `halo --help`.
     s = sub.add_parser("_names")
-    s.add_argument("kind", choices=["all", "services", "llms", "voices"]); s.set_defaults(fn=cmd_names)
+    s.add_argument("kind", choices=["all", "running", "stopped", "services", "llms", "voices"]); s.set_defaults(fn=cmd_names)
     return p
 
 

@@ -150,7 +150,7 @@ command = [
 
 # Apps ask this one for the voice "current"; `halo voice` changes which that is.
 [services.voices]
-description = "One address for all the voices above; `halo voice` picks the current one"
+description = "One address for every voice; `halo voice` picks the current one"
 device = "cpu"
 port = 8089
 health = "/ready"

@@ -149,6 +149,25 @@ def cmd_switch(cfg: Config, a) -> int:
     return start(cfg, [target])
 
 
+def status_table(rows: list[tuple], columns: int | None) -> list[str]:
+    """The lines of the status table. On a terminal of `columns`, cut descriptions to fit and dim what is inactive."""
+    heads = ("SERVICE", "STATE", "PORT", "DEVICE", "HEALTH", "DESCRIPTION")
+    widths = [max(len(r[i]) for r in [heads, *rows]) for i in range(5)]
+    lines = []
+    for r in [heads, *rows]:
+        left = "  ".join(c.ljust(w) for c, w in zip(r, widths)) + "  "
+        text = r[5]
+        if columns:
+            room = max(columns - len(left), 20)
+            if len(text) > room:
+                text = text[:room - 1].rstrip() + "…"
+        line = left + text
+        if columns and r[1] == "inactive" and not os.environ.get("NO_COLOR"):
+            line = f"\033[90m{line}\033[0m"  # bright black: the grey of the terminal's theme
+        lines.append(line)
+    return lines
+
+
 def cmd_status(cfg: Config, a) -> int:
     rows = []
     npu_used = 0
@@ -163,10 +182,8 @@ def cmd_status(cfg: Config, a) -> int:
         else:
             health = ""
         rows.append((svc.name, state, f":{svc.port}", svc.device, health, svc.description))
-    widths = [max(len(r[i]) for r in rows + [("SERVICE", "STATE", "PORT", "DEVICE", "HEALTH", "")]) for i in range(5)]
-    print("  ".join(h.ljust(w) for h, w in zip(("SERVICE", "STATE", "PORT", "DEVICE", "HEALTH"), widths)), "DESCRIPTION")
-    for r in rows:
-        print("  ".join(c.ljust(w) for c, w in zip(r, widths)), r[5])
+    rows.sort(key=lambda r: r[1] == "inactive")  # stable: config order within each group
+    print("\n".join(status_table(rows, shutil.get_terminal_size().columns if sys.stdout.isatty() else None)))
     print(f"\nNPU contexts in use: {npu_used} of {cfg.npu_contexts}    GPU memory in use: {gpu_memory()}")
     return 0
 

@@ -189,3 +189,28 @@ def test_local_file_errors(tmp_path):
         local.write_text(text)
         with pytest.raises(ConfigError, match=error):
             load(path)
+
+
+def test_status_lists_inactive_last(monkeypatch, capsys):
+    from types import SimpleNamespace as NS
+    from halo_models import cli
+    states = {"a": "inactive", "b": "active", "c": "failed", "d": "inactive", "e": "active"}
+    svcs = {n: NS(name=n, port=i, device="gpu", npu_contexts=0, description="x" * 200)
+            for i, n in enumerate(states)}
+    monkeypatch.setattr(cli, "unit_state", lambda s: states[s.name])
+    monkeypatch.setattr(cli, "healthy", lambda s: True)
+    monkeypatch.setattr(cli, "port_open", lambda p: False)
+    monkeypatch.setattr(cli, "gpu_memory", lambda: "?")
+    cli.cmd_status(NS(services=svcs, npu_contexts=3), None)
+    lines = capsys.readouterr().out.splitlines()
+    assert [ln[0] for ln in lines[1:6]] == ["b", "c", "e", "a", "d"]
+    assert all(ln.endswith("x" * 200) for ln in lines[1:6])  # whole when piped
+
+
+def test_status_table_fits_the_terminal(monkeypatch):
+    from halo_models import cli
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    rows = [("a", "active", ":1", "gpu", "ok", "x" * 200), ("b", "inactive", ":2", "gpu", "", "short")]
+    _, a, b = cli.status_table(rows, 80)
+    assert len(a) == 80 and a.endswith("…")
+    assert b.startswith("\033[90m") and b.endswith("short\033[0m")

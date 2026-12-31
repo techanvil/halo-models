@@ -37,7 +37,7 @@ and `voices/` (cloned voice recordings: personal data, never in git).
 ```
 halo up assistant          # start a profile or services, wait until each answers its health check
 halo up asr kokoro
-halo status                # every service: state, port, device, health; NPU contexts and GPU memory
+halo status                # every service, running ones first: state, port, device, health; NPU contexts and GPU memory
 halo switch qwen4-llamacpp # replace the running LLM (they share :8080)
 halo down                  # stop everything halo started (or: halo down asr)
 halo restart tts-clone     # e.g. after adding a cloned voice

@@ -126,3 +126,72 @@ def test_halo_voice(world, monkeypatch, capsys, tmp_path):
     assert "available: bm_daniel" in capsys.readouterr().err
     assert halo("_names", "voices") == 0
     assert "lfm3-female:" in capsys.readouterr().out
+
+
+# --- servers that run only when needed ---
+
+class Halo:
+    """Stands in for `halo up/down/restart`: the "running" servers are the keys of `ports`."""
+
+    def __init__(self, voices_of):
+        self.calls, self.voices_of, self.running = [], voices_of, {}
+
+    def __call__(self, action, service):
+        self.calls.append((action, service))
+        if action in ("down", "restart"):
+            del self.running[service]
+        if action in ("up", "restart"):
+            self.running[service] = self.voices_of[service]()
+
+
+@pytest.fixture
+def managed(tmp_path, monkeypatch):
+    rec = tmp_path / "voices"
+    rec.mkdir()
+    add = lambda n: [(rec / f"{n}{x}").write_text("x") for x in (".wav", ".txt")]
+    add("farmer")
+    (rec / "no-transcript.wav").write_text("x")
+    halo = Halo({"tts-lfm3": lambda: ["female", "male"], "tts-clone": lambda: sorted(p.stem for p in rec.glob("*.txt"))})
+    names = {"lfm3": "tts-lfm3", "clone": "tts-clone"}
+    v = vs.Voices({"kokoro": 1, "lfm3": 2, "clone": 3}, tmp_path / "current", "lfm3-female", "bm_daniel", names, rec, halo)
+    monkeypatch.setattr(v, "_loaded", lambda kind: ["bm_daniel"] if kind == "kokoro" else halo.running.get(names[kind]))
+    v.halo_calls, v.add = halo.calls, add
+    return v
+
+
+def test_only_the_current_voices_server_runs(managed):
+    v = managed
+    assert v.available() == ["bm_daniel", "lfm3-female", "lfm3-male", "farmer"]
+    v.start()
+    assert v.halo_calls == [("up", "tts-lfm3")]
+    v.set_current("lfm3-male")  # same server
+    assert len(v.halo_calls) == 1
+    v.set_current("farmer")
+    assert v.halo_calls[1:] == [("up", "tts-clone"), ("down", "tts-lfm3")]
+    v.add("storyteller")  # recorded while the server runs
+    v.set_current("storyteller")
+    assert v.halo_calls[3:] == [("restart", "tts-clone")]
+    v.set_current("bm_daniel")
+    assert v.halo_calls[4:] == [("down", "tts-clone")]
+
+
+def test_a_deleted_voice_is_gone_while_its_server_runs(managed):
+    v = managed
+    v.add("captain")
+    v.set_current("captain")
+    v.set_current("farmer")
+    for f in v.recordings.glob("captain.*"):
+        f.unlink()
+    assert "captain" in v._loaded("clone")
+    assert "captain" not in v.available()
+    with pytest.raises(vs.Unavailable, match="no voice 'captain'"):
+        v.set_current("captain")
+
+
+def test_voice_stays_when_its_server_wont_start(managed):
+    def broken(*_):
+        raise vs.Unavailable("halo up tts-clone failed")
+    managed.halo = broken
+    with pytest.raises(vs.Unavailable):
+        managed.set_current("farmer")
+    assert managed.current() == "lfm3-female"

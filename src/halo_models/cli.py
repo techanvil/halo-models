@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import add, units
+from . import add, design, units
 from .config import Config, ConfigError, Service, load
 from .rules import RuleError, check_start
 
@@ -178,7 +178,7 @@ def voice(cfg: Config, name: str | None = None) -> dict:
         raise ConfigError("there is no `voices` service in the config")
     data = json.dumps({"voice": name}).encode() if name else None
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{svc.port}/voice", data, timeout=10) as r:
+        with urllib.request.urlopen(f"http://127.0.0.1:{svc.port}/voice", data, timeout=240) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
         raise ConfigError(json.load(e).get("error", str(e))) from e
@@ -186,7 +186,45 @@ def voice(cfg: Config, name: str | None = None) -> dict:
         raise ConfigError("the voice server isn't running: `halo up voices`") from e
 
 
+def create_voice(cfg: Config, name: str, description: str, replace: bool, text: str | None = None) -> int:
+    voices, svc = Path(cfg.paths["voices"]), cfg.services["tts-design"]
+    now = voice(cfg)
+    design.check_name(voices, name, now["voices"], replace)
+    text = " ".join(text.split()) if text is not None else design.TEXT
+    design.check_text(text)
+    was_running = svc in running(cfg)
+    try:
+        if start(cfg, [svc]):
+            return 1
+        path = design.create(voices, name, description, svc.port, cfg.services["asr"].port, text)
+    finally:
+        if not was_running:
+            stop(cfg, [svc.name])
+    clone = cfg.services["tts-clone"]
+    if clone in running(cfg):  # it reads the recordings when it starts
+        stop(cfg, [clone.name])
+        if start(cfg, [clone]):
+            return 1
+    print(f"\nMade {name}. Listen: aplay {path}\n"
+          f"Use it: halo voice {name}    Another take: add --replace    Delete it: halo voice remove {name}")
+    return 0
+
+
 def cmd_voice(cfg: Config, a) -> int:
+    if a.name == "create":
+        if len(a.args) != 2:
+            raise ConfigError('usage: halo voice create NAME "what the voice is like"')
+        return create_voice(cfg, *a.args, a.replace, a.text)
+    if a.name == "remove":
+        if len(a.args) != 1 or a.replace or a.text is not None:
+            raise ConfigError("usage: halo voice remove NAME")
+        if voice(cfg)["voice"] == a.args[0]:
+            raise ConfigError(f"{a.args[0]} is the current voice; choose another first")
+        design.remove(Path(cfg.paths["voices"]), a.args[0])
+        print(f"Removed {a.args[0]}.")
+        return 0
+    if a.args or a.replace or a.text is not None:
+        raise ConfigError("usage: halo voice [NAME], halo voice create NAME DESCRIPTION, or halo voice remove NAME")
     if a.name:
         print(f"Voice: {voice(cfg, a.name)['voice']}")
         return 0
@@ -271,8 +309,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("name"); s.set_defaults(fn=cmd_switch)
     s = sub.add_parser("status", help="show every service, its state and health")
     s.set_defaults(fn=cmd_status)
-    s = sub.add_parser("voice", help="show the voices, or change the one apps get as \"current\"")
-    s.add_argument("name", nargs="?"); s.set_defaults(fn=cmd_voice)
+    s = sub.add_parser("voice", help="show the voices, change the current one, or make one from a description")
+    s.add_argument("name", nargs="?", metavar="NAME | create | remove"); s.add_argument("args", nargs="*")
+    s.add_argument("--replace", action="store_true", help="with create: make an existing voice again")
+    s.add_argument("--text", help="with create: what the recording says; dialect words strengthen an accent")
+    s.set_defaults(fn=cmd_voice)
     s = sub.add_parser("logs", help="show a service's log (journalctl)")
     s.add_argument("name"); s.add_argument("-f", "--follow", action="store_true")
     s.add_argument("-n", "--lines", type=int, default=100); s.set_defaults(fn=cmd_logs)

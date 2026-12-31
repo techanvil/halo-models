@@ -21,7 +21,7 @@ _halo() {
     'restart:stop and start again'
     'switch:replace the running LLM with another'
     'status:show every service, its state and health'
-    'voice:show the voices, or change the current one'
+    'voice:show the voices, change the current one, or make one'
     'logs:show the log of a service'
     'unit:print the systemd unit a service would get'
     'add:download a GGUF from Hugging Face and add it to models.local.toml'
@@ -47,7 +47,13 @@ _halo() {
         up) _arguments $help '*:name: _halo_names stopped' ;;
         down) _arguments $help '*:name: _halo_names running' ;;
         restart|unit) _arguments $help '*:name: _halo_names all' ;;
-        voice) _arguments $help '1:voice: _halo_names voices' ;;
+        voice)
+          _arguments $help \
+            '--replace[with create\: make an existing voice again]' \
+            '--text[with create\: what the recording says]:text' \
+            '1:voice, create or remove: _alternative "voices:voice: _halo_names voices" "actions:action:(create remove)"' \
+            '2:name: _halo_names voices' \
+            '3:description' ;;
         switch) _arguments $help '1:LLM: _halo_names llms' ;;
         logs)
           _arguments $help \

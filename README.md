@@ -42,6 +42,7 @@ halo switch qwen4-llamacpp # replace the running LLM (they share :8080)
 halo down                  # stop everything halo started (or: halo down asr)
 halo restart tts-clone     # e.g. after adding a cloned voice
 halo voice                 # list the voices; `halo voice lfm3-male` changes the current one
+halo voice create captain "An old Cornish sea captain"   # make a voice from a description (see below)
 halo logs asr -f           # journalctl for one service
 halo unit qwen4            # print the systemd unit a service gets
 halo add owner/repo        # add a GGUF from Hugging Face (see below)
@@ -57,9 +58,10 @@ halo code                  # start the LLM if none is running, then OpenCode in 
 | `tts-clone` | 8084 | GPU | Qwen3-TTS 1.7B Base, speaks in the voices in `voices/` (~7 GB) |
 | `kokoro` | 8085 | CPU | Kokoro-82M with British voices (`bm_george`, `bf_emma`, ...) |
 | `tts-lfm3` | 8088 | GPU | LFM3-Audio 2B, a British female and male voice (~2.6 GB). Needs `halo extension lfm3` |
-| `voices` | 8089 | CPU | One address for all the voices above; remembers the current one |
+| `voices` | 8089 | CPU | One address for all the voices above; remembers the current one and starts the server it needs |
+| `tts-design` | 8090 | GPU | VoxCPM2, makes voices from descriptions. Runs only during `halo voice create`. Needs `halo extension voxcpm` |
 
-Profiles: `coding` (qwen4), `voice` (asr, kokoro, tts-clone), `assistant` (qwen4, asr, kokoro, tts-lfm3, voices).
+Profiles: `coding` (qwen4), `voice` (asr, kokoro, tts-clone), `assistant` (qwen4, asr, kokoro, voices).
 
 `halo up` refuses to start something that would break a rule, before touching anything:
 - **One LLM at a time.** They share port 8080; use `halo switch`.
@@ -83,9 +85,26 @@ None of them has an API key, and CORS allows all origins.
 - **Any voice**, `POST :8089/v1/audio/speech`: `{"input", "voice", "response_format": "wav"|"pcm"}`, passed on to whichever server has that voice.
   - `"voice": "current"` follows `halo voice`. Over HTTP, `GET /voice` shows the current voice and those available, and `POST /voice` with `{"voice": "lfm3-male"}` changes it. The choice survives restarts.
   - If a voice's server isn't running, Kokoro's `bm_daniel` speaks instead.
-  - A cloned voice appears by its own name while `tts-clone` is running.
+  - `tts-lfm3` and `tts-clone` run only while the current voice needs them: changing the voice starts one and stops the other, in 1-3 s. So asking for one of their voices by name works only while its server is running.
 - **Cloned voices**, `POST :8084/v1/audio/speech`: `voice` is a name from `GET /v1/audio/voices`. `response_format` is `wav`, or `pcm` for streaming.
 - **Kokoro**, `POST :8085/v1/audio/speech`: `{"input", "voice", "response_format": "wav"|"pcm", "speed"}`. The `pcm` format streams 16-bit 24 kHz mono audio, one sentence at a time, with first audio after about 0.2-0.4 s. Voices in `KOKORO_SPLIT_VOICES` start a long first sentence with its first clause, to speak sooner.
+
+## Making a voice from a description
+
+```
+halo voice create captain "An old Cornish sea captain with a warm, weathered voice and a rolling West Country accent."
+aplay ~/.local/share/halo-models/voices/captain.wav   # listen
+halo voice create captain "..." --replace             # another take
+halo voice create captain "..." --replace --text "Alright, my lover? Where be that boat to, then? She were tied up proper job last night, and I'll be taking her out dreckly."
+halo voice captain                                    # use it
+halo voice remove captain
+```
+
+It takes about 7 s. VoxCPM2 records a few sentences in that voice, speech-to-text checks the words, and `tts-clone` then
+speaks in it. Say the age, sex, accent and manner.
+
+**For a stronger regional accent,** write what the recording says yourself, with `--text`: 20 to 60 words, spelled and phrased
+in the dialect. The accent follows the words, and the clone keeps it for ordinary replies. The files go in `voices/`: the recording, its transcript, and a `.json` with the description.
 
 ## Adding a model from Hugging Face
 

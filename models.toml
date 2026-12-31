@@ -21,7 +21,7 @@ llm = "qwen4"
 [profiles]
 coding = ["qwen4"]
 voice = ["asr", "kokoro", "tts-clone"]
-assistant = ["qwen4", "asr", "kokoro", "tts-lfm3", "voices"]
+assistant = ["qwen4", "asr", "kokoro", "voices"]  # voices starts the server that the current voice needs
 
 # --- LLMs: group "llm" shares port 8080, so only one runs at a time (`halo switch`) ---
 # Each also answers to "local-llm", so apps can use whichever is running. Its own name comes first.
@@ -134,6 +134,20 @@ command = [
   "--no-download",
 ]
 
+[services.tts-design]
+description = "VoxCPM2: makes voices from descriptions; `halo voice create` starts and stops it"
+device = "gpu"
+port = 8090
+health = "/ready"
+# Needs Gufo's extension: `halo extension voxcpm`. Files from openbmb/VoxCPM2 on Hugging Face.
+command = [
+  "{gufo}", "serve", "tts",
+  "--model", "{data}/models/voxcpm2",
+  "--served-model-name", "voxcpm2",
+  "--host", "127.0.0.1", "--port", "{port}",
+  "--no-download",
+]
+
 # Apps ask this one for the voice "current"; `halo voice` changes which that is.
 [services.voices]
 description = "One address for all the voices above; `halo voice` picks the current one"
@@ -144,6 +158,9 @@ command = [
   "{python}", "-I", "-m", "halo_models.voice_server",
   "--port", "{port}",
   "--backend", "kokoro=8085", "--backend", "lfm3=8088", "--backend", "clone=8084",
+  # These two run only while the current voice needs them: together they'd keep the GPU at full clock.
+  "--service", "lfm3=tts-lfm3", "--service", "clone=tts-clone",
+  "--voices", "{voices}",
   "--state", "{data}/current-voice",
   "--default", "lfm3-female",
   "--fallback", "bm_daniel",

@@ -6,11 +6,13 @@ which one is current, so apps can ask for the voice "current" and follow `halo v
   POST /voice             {"voice": "lfm3-female"} makes it current, for good
   GET  /v1/audio/voices   GET /v1/models   GET /ready
 
-If a voice's server isn't running or fails, --fallback speaks instead. The silence before a reply is cut.
+Servers given with --service run only while the current voice needs them: changing the voice starts one and
+stops the others. If a voice's server isn't running or fails, --fallback speaks instead. The silence before a
+reply is cut.
 usage: python -I -m halo_models.voice_server --port 8089 --backend kokoro=8085 --backend lfm3=8088
-           --state FILE --default VOICE --fallback VOICE   (binds 127.0.0.1)
+           --service lfm3=tts-lfm3 --voices DIR --state FILE --default VOICE --fallback VOICE   (binds 127.0.0.1)
 """
-import argparse, array, http.client, io, json, os, sys, threading, time, urllib.request, wave
+import argparse, array, http.client, io, json, os, subprocess, sys, threading, time, urllib.request, wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -19,9 +21,10 @@ from .playback import Playback
 RATE = 24000
 CURRENT = "current"
 # What each kind of server needs besides the text and voice. Voices get "<kind>-" in front if prefix is set.
+# offline: the voices it has, for when it isn't running. For clone those are the recordings in --voices.
 KINDS = {
     "kokoro": {"extra": {"model": "kokoro"}, "only": ("bf_", "bm_")},
-    "lfm3": {"extra": {"model": "lfm3-audio-2b", "language": "en-gb"}, "prefix": True},
+    "lfm3": {"extra": {"model": "lfm3-audio-2b", "language": "en-gb"}, "prefix": True, "offline": ("female", "male")},
     "clone": {"extra": {"model": "qwen3-tts-clone"}},
 }
 QUIET = 200  # of 32767; anything louder counts as speech
@@ -52,21 +55,47 @@ def trim_start(chunks):
         yield bytes(buf)
 
 
+def halo(*args):
+    """Start or stop a server. Raises Unavailable with halo's own message."""
+    r = subprocess.run([sys.executable, "-I", "-m", "halo_models.cli", *args], capture_output=True, text=True)
+    print(r.stdout.strip(), file=sys.stderr, flush=True)
+    if r.returncode:
+        raise Unavailable(f"halo {' '.join(args)} failed: {r.stderr.strip()[-500:]}")
+
+
 class Voices:
-    def __init__(self, backends, state, default, fallback):
+    def __init__(self, backends, state, default, fallback, services=None, recordings=None, halo=halo):
         self.backends, self.state = backends, Path(state)  # {kind: port}
         self.default, self.fallback = default, fallback
+        self.services, self.halo = services or {}, halo  # {kind: halo's name for it}, those started when needed
+        self.recordings = Path(recordings) if recordings else None
+        self._switching = threading.Lock()
         self._known, self._lock = {}, threading.Lock()  # {voice: (kind, the server's own name for it)}
 
+    def _loaded(self, kind):
+        """The voices a server has, or None if it isn't running."""
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.backends[kind]}/v1/audio/voices", timeout=2) as r:
+                return json.load(r)["voices"]
+        except (OSError, ValueError, KeyError, http.client.HTTPException):
+            return None
+
+    def _startable(self, kind):
+        """The voices a server would have if it were started now."""
+        if kind not in self.services:
+            return []
+        if kind == "clone" and self.recordings:
+            return sorted(f.stem for f in self.recordings.glob("*.wav") if f.with_suffix(".txt").is_file())
+        return list(KINDS[kind].get("offline", ()))
+
     def available(self):
-        """Ask every server for its voices; the ones not running are left out."""
+        """Every voice that can be made current, whether or not its server is running."""
         known = {}
-        for kind, port in self.backends.items():
-            try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/audio/voices", timeout=2) as r:
-                    names = json.load(r)["voices"]
-            except (OSError, ValueError, KeyError, http.client.HTTPException):
-                continue
+        for kind in self.backends:
+            names = self._startable(kind)
+            if not (kind == "clone" and kind in self.services and self.recordings):
+                names = dict.fromkeys([*(self._loaded(kind) or []), *names])
+            # else only the recordings count: a running server still has the voices deleted since it started.
             opts = KINDS[kind]
             for name in names:
                 if name.startswith(opts.get("only", "")):
@@ -81,10 +110,42 @@ class Voices:
         except OSError:
             return self.default
 
+    def prepare(self, voice):
+        """Have the voice's server running with the voice loaded, and stop the others."""
+        kind, name = self._known[voice]
+        if kind in self.services:
+            loaded = self._loaded(kind)
+            if loaded is None:
+                self.halo("up", self.services[kind])
+            elif name not in loaded:  # recorded since it started
+                self.halo("restart", self.services[kind])
+
+    def stop_others(self, voice):
+        for kind, service in self.services.items():
+            if kind != self._known[voice][0] and self._loaded(kind) is not None:
+                self.halo("down", service)
+
+    def start(self):
+        """After a start of this server: get the current voice ready."""
+        with self._switching:
+            voice = self.current()
+            try:
+                if voice in self.available():
+                    self.prepare(voice)
+                    self.stop_others(voice)
+            except Unavailable as e:
+                print(e, file=sys.stderr, flush=True)
+
     def set_current(self, voice):
-        voices = self.available()
-        if voice not in voices:
-            raise Unavailable(f"no voice {voice!r}; available: {', '.join(voices) or 'none'}")
+        with self._switching:
+            voices = self.available()
+            if voice not in voices:
+                raise Unavailable(f"no voice {voice!r}; available: {', '.join(voices) or 'none'}")
+            self.prepare(voice)
+            self._save(voice)
+            self.stop_others(voice)
+
+    def _save(self, voice):
         self.state.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.state.with_name(self.state.name + ".new")
         tmp.write_text(voice + "\n")
@@ -190,6 +251,9 @@ def main():
     p = argparse.ArgumentParser(description="One address for every voice")
     p.add_argument("--port", type=int, default=8089)
     p.add_argument("--backend", action="append", required=True, metavar="KIND=PORT", help=", ".join(KINDS))
+    p.add_argument("--service", action="append", default=[], metavar="KIND=NAME",
+                   help="halo service to run only while the current voice needs it")
+    p.add_argument("--voices", help="folder of recordings for cloned voices")
     p.add_argument("--state", required=True, help="file that remembers the current voice")
     p.add_argument("--default", required=True, help="the current voice until one is chosen")
     p.add_argument("--fallback", required=True, help="speaks when the wanted voice can't")
@@ -200,7 +264,9 @@ def main():
         if kind not in KINDS or not port.isdigit():
             p.error(f"--backend {b}: expected KIND=PORT with KIND one of {', '.join(KINDS)}")
         backends[kind] = int(port)
-    voices = Voices(backends, a.state, a.default, a.fallback)
+    services = dict(s.split("=", 1) for s in a.service)
+    voices = Voices(backends, a.state, a.default, a.fallback, services, a.voices)
+    threading.Thread(target=voices.start, daemon=True).start()
     print(f"Voices on http://127.0.0.1:{a.port}, current: {voices.current()}", flush=True)
     make_server(a.port, voices).serve_forever()
 

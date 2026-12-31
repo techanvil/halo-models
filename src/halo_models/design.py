@@ -80,10 +80,13 @@ def transcribe(port: int, audio: bytes) -> str | None:
 def says_it(text: str, heard: str) -> bool:
     """VoxCPM2 sometimes adds syllables or repeats a sentence, which a clone would pick up.
 
-    Speech-to-text spells dialect its own way ("nowt" as "nout"), so a few words may differ in any other text."""
+    Speech-to-text spells dialect its own way ("nowt" as "nout", "nae bother" as "neighbor"), so any other text is
+    compared by its letters, and mustn't have more than 10 extra or missing in one place."""
     want, got = (re.findall(r"[a-z']+", s.lower()) for s in (text, heard))
-    ratio = difflib.SequenceMatcher(None, want, got).ratio()
-    return ratio > 0.93 if text == TEXT else ratio > 0.8 and abs(len(got) - len(want)) <= 3
+    if text == TEXT:
+        return difflib.SequenceMatcher(None, want, got).ratio() > 0.93
+    m = difflib.SequenceMatcher(None, "".join(want), "".join(got), autojunk=False)
+    return m.ratio() > 0.75 and all(abs((j2 - j1) - (i2 - i1)) <= 10 for _, i1, i2, j1, j2 in m.get_opcodes())
 
 
 def create(voices: Path, name: str, description: str, design_port: int, asr_port: int | None,

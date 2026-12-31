@@ -3,7 +3,9 @@ which one is current, so apps can ask for the voice "current" and follow `halo v
 
   POST /v1/audio/speech   {"input", "voice", "response_format": "wav"|"pcm"}   (pcm streams 24 kHz mono)
   GET  /voice             {"voice": the current one, "voices": those available now}
-  POST /voice             {"voice": "lfm3-female"} makes it current, for good
+  POST /voice             {"voice": "lfm3-female"} makes it current, for good. "the storyteller" will do too
+  GET  /voices            {"voice": the current one, "voices": [{"name", "about"}]}
+  POST /voices            {"name", "description", "text" (optional)} makes a voice (about 10 s) and makes it current
   GET  /v1/audio/voices   GET /v1/models   GET /ready
 
 Servers given with --service run only while the current voice needs them: changing the voice starts one and
@@ -12,7 +14,7 @@ reply is cut.
 usage: python -I -m halo_models.voice_server --port 8089 --backend kokoro=8085 --backend lfm3=8088
            --service lfm3=tts-lfm3 --voices DIR --state FILE --default VOICE --fallback VOICE   (binds 127.0.0.1)
 """
-import argparse, array, http.client, io, json, os, subprocess, sys, threading, time, urllib.request, wave
+import argparse, array, http.client, io, json, os, re, subprocess, sys, threading, time, urllib.request, wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -53,6 +55,13 @@ def trim_start(chunks):
         yield bytes(buf[max(0, (looked if first is None else first) - KEEP) * 2:])
     if not found and buf:
         yield bytes(buf)
+
+
+def words(text):
+    return set(re.findall(r"[a-z0-9]+", text.lower().replace("'s", "")))
+
+
+FILLER = words("the a an my voice voices one please use to of with and in who like sounding person")
 
 
 def halo(*args):
@@ -109,6 +118,53 @@ class Voices:
             return self.state.read_text().strip() or self.default
         except OSError:
             return self.default
+
+    def about(self, voice):
+        """What the voice is like, in words."""
+        kind, name = self._known.get(voice, (None, voice))
+        if kind == "kokoro":
+            return f"{name[3:].title()}, a British {'woman' if name[1] == 'f' else 'man'} (Kokoro)"
+        if kind == "lfm3":
+            who = "woman" if name == "female" else "man"
+            return f"A British {who} (LFM3)" + (", the standard voice" if voice == self.default else "")
+        if kind == "clone" and self.recordings:
+            try:
+                return json.loads((self.recordings / f"{name}.json").read_text())["description"]
+            except (OSError, ValueError, KeyError):
+                return "A recording of a real person"
+        return ""
+
+    def find(self, wanted):
+        """The voice somebody means: its name, or words that only fit one voice's name, or else its description."""
+        voices = self.available()
+        if wanted in voices:
+            return wanted
+        for v in voices:  # "my voice" is all filler, but may be a name
+            if words(v.replace("_", " ")) == words(wanted) - {"the"}:
+                return v
+        w = words(wanted) - FILLER
+        fits = []
+        if w:
+            for text in (lambda v: v, lambda v: f"{v} {self.about(v)}"):
+                fits = [v for v in voices if w <= words(text(v).replace("_", " "))]
+                exact = [v for v in fits if w == words(v.replace("_", " ")) - FILLER]
+                if len(exact or fits) == 1:
+                    return (exact or fits)[0]
+                if fits:
+                    break
+        listed = "; ".join(f"{v}: {self.about(v)}" for v in fits or voices)
+        raise Unavailable(f"{'several voices fit' if fits else 'no voice'} {wanted!r}. Available: {listed or 'none'}")
+
+    def make(self, name, description, text=None):
+        """Record a voice from its description and make it current."""
+        name = "-".join(re.findall(r"[a-z0-9]+", name.lower()))
+        if not name or not description.strip():
+            raise Unavailable("a voice needs a name and a description")
+        if name in self.available():
+            raise Unavailable(f"there is already a voice {name!r} ({self.about(name)}). Change to it, or use another name")
+        self.halo("voice", *([f"--text={text}"] if text else []), "--", "create", name, description)
+        self.set_current(name)
+        return name
 
     def prepare(self, voice):
         """Have the voice's server running with the voice loaded, and stop the others."""
@@ -194,14 +250,26 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"voices": [CURRENT, *self.voices.available()]})
         if self.path == "/voice":
             return self._json(200, {"voice": self.voices.current(), "voices": self.voices.available()})
+        if self.path == "/voices":
+            names = self.voices.available()
+            return self._json(200, {"voice": self.voices.current(),
+                                    "voices": [{"name": v, "about": self.voices.about(v)} for v in names]})
         self._json(404, {"error": "not found"})
 
     def do_POST(self):
         try:
             req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-            if self.path == "/voice":
-                self.voices.set_current(req["voice"])
-                return self._json(200, {"voice": req["voice"]})
+            if self.path in ("/voice", "/voices"):
+                # Browsers ask first before sending this type to another site, and get no permission. So a web page
+                # can't change or make voices.
+                if self.headers.get_content_type() != "application/json":
+                    return self._json(415, {"error": "send Content-Type: application/json"})
+                if self.path == "/voice":
+                    voice = self.voices.find(req["voice"])
+                    self.voices.set_current(voice)
+                else:
+                    voice = self.voices.make(req["name"], req["description"], req.get("text"))
+                return self._json(200, {"voice": voice, "about": self.voices.about(voice)})
             if self.path != "/v1/audio/speech":
                 return self._json(404, {"error": "not found"})
             text, voice, fmt = req["input"], req.get("voice"), req.get("response_format", "wav")

@@ -195,7 +195,8 @@ def voice(cfg: Config, name: str | None = None) -> dict:
         raise ConfigError("there is no `voices` service in the config")
     data = json.dumps({"voice": name}).encode() if name else None
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{svc.port}/voice", data, timeout=240) as r:
+        req = urllib.request.Request(f"http://127.0.0.1:{svc.port}/voice", data, {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=240) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
         raise ConfigError(json.load(e).get("error", str(e))) from e

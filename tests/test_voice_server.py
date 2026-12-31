@@ -53,7 +53,8 @@ def world(tmp_path):
 
 def call(server, path, body=None):
     data = json.dumps(body).encode() if body is not None else None
-    with urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}{path}", data) as r:
+    req = urllib.request.Request(f"http://127.0.0.1:{server.server_port}{path}", data, {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req) as r:
         return r.read()
 
 
@@ -123,7 +124,7 @@ def test_halo_voice(world, monkeypatch, capsys, tmp_path):
     assert halo("voice") == 0
     assert "* lfm3-male" in capsys.readouterr().out
     assert halo("voice", "nope") == 2
-    assert "available: bm_daniel" in capsys.readouterr().err
+    assert "Available: bm_daniel" in capsys.readouterr().err
     assert halo("_names", "voices") == 0
     assert "lfm3-female:" in capsys.readouterr().out
 
@@ -136,8 +137,8 @@ class Halo:
     def __init__(self, voices_of):
         self.calls, self.voices_of, self.running = [], voices_of, {}
 
-    def __call__(self, action, service):
-        self.calls.append((action, service))
+    def __call__(self, action, service, *more):
+        self.calls.append((action, service, *more))
         if action in ("down", "restart"):
             del self.running[service]
         if action in ("up", "restart"):
@@ -195,3 +196,58 @@ def test_voice_stays_when_its_server_wont_start(managed):
     with pytest.raises(vs.Unavailable):
         managed.set_current("farmer")
     assert managed.current() == "lfm3-female"
+
+
+@pytest.mark.parametrize("said, voice", [
+    ("farmer", "farmer"), ("the Farmer voice", "farmer"), ("Daniel", "bm_daniel"), ("LFM3 male", "lfm3-male"),
+    ("the gruff one", "farmer"), ("Yorkshire", "farmer"), ("sea captain", "captain"), ("captain", "captain"),
+    ("the standard voice", "lfm3-female"), ("my voice", "my-voice"),
+])
+def test_find_what_somebody_means(managed, said, voice):
+    v = managed
+    v.add("my-voice")
+    for name, d in (("farmer", "A gruff Yorkshire farmer."), ("captain", "An old sea captain."),
+                    ("captain-two", "Another captain.")):
+        v.add(name)
+        (v.recordings / f"{name}.json").write_text(json.dumps({"description": d}))
+    assert v.find(said) == voice
+
+
+@pytest.mark.parametrize("said, message", [
+    ("pirate", "no voice 'pirate'. Available: bm_daniel: Daniel, a British man"), ("British", "several voices fit"),
+    ("", "no voice"), ("the voice", "no voice")])
+def test_find_explains_what_there_is(managed, said, message):
+    with pytest.raises(vs.Unavailable, match=message):
+        managed.find(said)
+
+
+def test_make_a_voice(managed):
+    v = managed
+    real = v.halo
+    v.halo = lambda *a: (managed.add("sea-captain"), real.calls.append(a)) if a[0] == "voice" else real(*a)
+    assert v.make("Sea Captain!", "--replace an old one", "Ahoy") == "sea-captain"
+    assert v.halo_calls == [("voice", "--text=Ahoy", "--", "create", "sea-captain", "--replace an old one"),
+                            ("up", "tts-clone")]
+    assert v.current() == "sea-captain"
+    with pytest.raises(vs.Unavailable, match="already a voice 'sea-captain'"):
+        v.make("sea captain", "another")
+    for name, description in (("--", "x"), ("x", " ")):
+        with pytest.raises(vs.Unavailable, match="needs a name"):
+            v.make(name, description)
+
+
+def test_halo_accepts_what_make_sends(monkeypatch):
+    got = []
+    monkeypatch.setattr(cli, "create_voice", lambda cfg, *a: got.append(a) or 0)
+    assert cli.main(["voice", "--text=Ahoy", "--", "create", "x", "--replace me"]) == 0
+    assert got == [("x", "--replace me", False, "Ahoy")]
+
+
+def test_web_pages_cannot_change_the_voice(world):
+    for path in ("/voice", "/voices"):
+        req = urllib.request.Request(f"http://127.0.0.1:{world.server_port}{path}", b'{"voice": "bm_daniel"}',
+                                     {"Content-Type": "text/plain"})
+        with pytest.raises(urllib.error.HTTPError) as e:
+            urllib.request.urlopen(req)
+        assert e.value.code == 415
+    assert world.voices.current() == "lfm3-female"

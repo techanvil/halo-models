@@ -83,7 +83,8 @@ None of them has an API key, and CORS allows all origins.
   - Prompt caching is automatic: keep the start of the prompt stable.
 - **Speech-to-text**, `POST :8081/v1/audio/transcriptions`: model `qwen3-asr-1.7b`. Takes WAV, FLAC, MP3, Ogg, WebM or M4A. Live audio streams over `/v1/realtime`.
 - **Any voice**, `POST :8089/v1/audio/speech`: `{"input", "voice", "response_format": "wav"|"pcm"}`, passed on to whichever server has that voice.
-  - `"voice": "current"` follows `halo voice`. Over HTTP, `GET /voice` shows the current voice and those available, and `POST /voice` with `{"voice": "lfm3-male"}` changes it. The choice survives restarts.
+  - `"voice": "current"` follows `halo voice`. The choice survives restarts.
+  - Over HTTP (send `Content-Type: application/json`): `GET /voices` lists the voices with what each is like. `POST /voice` with `{"voice": "lfm3-male"}` changes it, and takes loose names such as "the storyteller". `POST /voices` with `name`, `description` and optionally `text` makes one, like `halo voice create`, and switches to it.
   - If a voice's server isn't running, Kokoro's `bm_daniel` speaks instead.
   - `tts-lfm3` and `tts-clone` run only while the current voice needs them: changing the voice starts one and stops the other, in 1-3 s. So asking for one of their voices by name works only while its server is running.
 - **Cloned voices**, `POST :8084/v1/audio/speech`: `voice` is a name from `GET /v1/audio/voices`. `response_format` is `wav`, or `pcm` for streaming.

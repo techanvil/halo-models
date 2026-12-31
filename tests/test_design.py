@@ -60,6 +60,20 @@ def test_text_of_your_own(studio, tmp_path):
                   DIALECT.replace("Ey up,", "I up").replace("nowt", "nought")):
         assert design.says_it(DIALECT, heard)
     assert not design.says_it(DIALECT, DIALECT + " And we'll have us a proper brew.")
+    assert not design.says_it(DIALECT, DIALECT[:120])
+    assert not design.says_it(DIALECT, design.TEXT)
+    # Strong Glaswegian: three real takes that comparing whole words had refused.
+    cabbie = ("Away ye go, will ye? I've been on this shift, nae bother, since five in the mornin', and the meter's still no "
+              "calibrated. Traffic on Sauchiehall Street wis pure murder. So dinnae blame me if we're late, awright.")
+    for heard in (
+        "Way go we, eh? I've been on this shift, neighbor, since fiver in the mornin', and the meter's still no "
+        "calibrator. Traffic on Southie Hall Street was pure murder. So den I blame me if we're late. All right.",
+        "Away ye go, will ye? I've been on this shift, nay, bother, since five in the morning, and the meter's still no "
+        "calibrated. Traffic on Southie Hall Street was pure murder. So dinna blame me if we're late. All right.",
+        "Away ye go, will ye? I've been on this shift, nay bother, since fiver in the mornin', and the meters still no "
+        "calibratit. Traffic on Southie Hall Street was pure murder. So dinner, blame me if we're late. All right."):
+        assert design.says_it(cabbie, heard)
+        assert not design.says_it(cabbie, heard + " So dinna blame me if we're late.")
     studio[0].append(DIALECT)
     design.create(tmp_path, "farmer", "x", 1, 2, DIALECT)
     assert (tmp_path / "farmer.txt").read_text() == DIALECT + "\n"

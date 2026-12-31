@@ -10,12 +10,14 @@ DIR holds kokoro-v1.0.onnx and voices-v1.0.bin (github.com/thewh1teagle/kokoro-o
 model-files-v1.0). KOKORO_THREADS sets CPU threads (default 8).
 KOKORO_SPLIT_VOICES (comma-separated) lists voices that start a long first sentence with its first clause.
 """
-import argparse, io, json, os, re, sys, threading, time, wave
+import argparse, io, json, os, re, sys, time, wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 import onnxruntime as ort
 from kokoro_onnx import Kokoro
+
+from .playback import Playback
 
 # ONNX Runtime defaults to every core with spinning idle threads: ~30 cores busy while speaking.
 # 8 threads without spinning is as fast (~10x real time) with ~5 cores busy. KOKORO_THREADS overrides.
@@ -72,22 +74,6 @@ def pieces(text, voice, starts_reply):
         head, *rest = split_first_clause(out[0][1])
         out[:1] = [(0, head), *((CLAUSE_PAUSE, r) for r in rest)]
     return out
-
-
-class Playback:
-    """Estimates when the streamed audio stops playing. The speech bridge sends each sentence of a reply
-    as its own request, and only the first one keeps anybody waiting."""
-
-    def __init__(self):
-        self._ends, self._lock = 0.0, threading.Lock()
-
-    def playing(self):
-        with self._lock:
-            return time.monotonic() < self._ends
-
-    def add(self, seconds):
-        with self._lock:
-            self._ends = max(self._ends, time.monotonic()) + seconds
 
 
 PLAYBACK = Playback()

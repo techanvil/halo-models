@@ -60,6 +60,35 @@ three-sentence text. "LLM writing" is a Qwen4 35B writing an essay throughout:
 - Kokoro stays on the CPU: it's fast enough there and hardly slows the LLM. Gufo can't run it, and a GPU runtime for it is untested.
 - To put cloned voices back on the NPU, add `--npu` to the command and set `device = "npu"` and `npu_contexts = 2`.
 
+### Choosing a voice for the Echo
+
+Tried on 2026-12-30/31. The user preferred both LFM3-Audio and OmniVoice to Kokoro by ear, and chose LFM3's female voice.
+Times are to the first audible sound for short and long sentences, with the LLM idle:
+
+| | Starts after | Speed | LLM while it speaks (about 90 t/s alone) | GPU memory | Pitch range over five sentences |
+|---|---|---|---|---|---|
+| LFM3-Audio 2B, `en-gb` | 0.25-0.33 s, **0.15 s** through `voices` | 7x real time | 59 t/s | 2.6 GB | female 2 semitones, male 6 |
+| Kokoro `bm_daniel` | 0.33-0.65 s, about 0.3 s with the clause split | 8-10x | 84-92 t/s | none | under 1 |
+| OmniVoice, "british accent" | 0.84-1.16 s | 2.6-5.4x | 46 t/s | 2.1 GB | 2.5-3 |
+| Qwen3-TTS cloning an OmniVoice recording | 0.10-0.53 s | 4x | 42-48 t/s | 7.4 GB | female 0.4, male 1.6 |
+
+- **LFM3 starts each reply with 0.2-0.3 s of silence.** `voices` cuts it, but only before a reply: between sentences it serves as the pause.
+- **LFM3's male voice drifts** between sentences. A fixed `seed` changes how much: 2 was the best of five (2.6 semitones). `voices` doesn't set one.
+- **OmniVoice can't be sped up by splitting:** even "Sure," takes 0.7 s. To use a voice of its own making, record a sentence or two and clone it with `tts-clone`. Its weights are for non-commercial use only.
+- **Accents have to be judged by ear.** Measuring vowels and asking an audio model both failed on voices with a known accent.
+
+### GPU work queues: the GPU can stick at full clock
+
+Each Gufo server holds some of the GPU's work queues. Past 8 in all, the GPU runs at 2,900 MHz even when idle. Measured 2026-12-31:
+
+| Loaded | Idle |
+|---|---|
+| A Qwen4 35B, `asr`, `muse-glimmer` | 600 MHz, 11 W |
+| The same and `tts-lfm3` (or `tts-clone`) | 2,900 MHz, 36 W |
+
+- Gufo warns about it when a server starts: `halo logs <service>`, look for `queue_budget_exceeded`. Stopping any one server ends it within seconds.
+- So stop Muse Glimmer when you're not using it (`halo down muse-glimmer`). By Gufo's count, Qwen4, `asr` and `tts-lfm3` come to 7, which fits.
+
 ### Kokoro: speaking the first clause early
 
 Kokoro generates a whole piece of text before any of it can play, so its start time grows with the first sentence.

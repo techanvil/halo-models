@@ -40,6 +40,7 @@ halo status                # every service: state, port, device, health; NPU con
 halo switch qwen4-llamacpp # replace the running LLM (they share :8080)
 halo down                  # stop everything halo started (or: halo down asr)
 halo restart tts-clone     # e.g. after adding a cloned voice
+halo voice                 # list the voices; `halo voice lfm3-male` changes the current one
 halo logs asr -f           # journalctl for one service
 halo unit qwen4            # print the systemd unit a service gets
 halo add owner/repo        # add a GGUF from Hugging Face (see below)
@@ -54,8 +55,10 @@ halo code                  # start the LLM if none is running, then OpenCode in 
 | `asr` | 8081 | GPU | Qwen3-ASR 1.7B speech-to-text (~7 GB) |
 | `tts-clone` | 8084 | GPU | Qwen3-TTS 1.7B Base, speaks in the voices in `voices/` (~7 GB) |
 | `kokoro` | 8085 | CPU | Kokoro-82M with British voices (`bm_george`, `bf_emma`, ...) |
+| `tts-lfm3` | 8088 | GPU | LFM3-Audio 2B, a British female and male voice (~2.6 GB). Needs `halo extension lfm3` |
+| `voices` | 8089 | CPU | One address for all the voices above; remembers the current one |
 
-Profiles: `coding` (qwen4), `voice` (asr, kokoro, tts-clone), `assistant` (qwen4, asr, kokoro).
+Profiles: `coding` (qwen4), `voice` (asr, kokoro, tts-clone), `assistant` (qwen4, asr, kokoro, tts-lfm3, voices).
 
 `halo up` refuses to start something that would break a rule, before touching anything:
 - **One LLM at a time.** They share port 8080; use `halo switch`.
@@ -76,6 +79,10 @@ None of them has an API key, and CORS allows all origins.
   - Thinking is set per request with `reasoning_effort`: `none` or `low` for voice, `low` for coding.
   - Prompt caching is automatic: keep the start of the prompt stable.
 - **Speech-to-text**, `POST :8081/v1/audio/transcriptions`: model `qwen3-asr-1.7b`. Takes WAV, FLAC, MP3, Ogg, WebM or M4A. Live audio streams over `/v1/realtime`.
+- **Any voice**, `POST :8089/v1/audio/speech`: `{"input", "voice", "response_format": "wav"|"pcm"}`, passed on to whichever server has that voice.
+  - `"voice": "current"` follows `halo voice`. Over HTTP, `GET /voice` shows the current voice and those available, and `POST /voice` with `{"voice": "lfm3-male"}` changes it. The choice survives restarts.
+  - If a voice's server isn't running, Kokoro's `bm_daniel` speaks instead.
+  - A cloned voice appears by its own name while `tts-clone` is running.
 - **Cloned voices**, `POST :8084/v1/audio/speech`: `voice` is a name from `GET /v1/audio/voices`. `response_format` is `wav`, or `pcm` for streaming.
 - **Kokoro**, `POST :8085/v1/audio/speech`: `{"input", "voice", "response_format": "wav"|"pcm", "speed"}`. The `pcm` format streams 16-bit 24 kHz mono audio, one sentence at a time, with first audio after about 0.2-0.4 s. Voices in `KOKORO_SPLIT_VOICES` start a long first sentence with its first clause, to speak sooner.
 

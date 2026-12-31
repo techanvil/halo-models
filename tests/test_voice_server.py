@@ -1,0 +1,128 @@
+import json
+import threading
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from halo_models import cli, voice_server as vs
+
+SPEECH = b"\x00\x40" * 2400  # loud, 0.1 s
+SILENCE = bytes(2 * 6000)  # 0.25 s
+
+
+def backend(names):
+    """A speech server that starts with silence, in chunks of odd sizes. Returns (server, requests seen)."""
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({"voices": names}).encode()
+            self.send_response(200); self.end_headers(); self.wfile.write(body)
+
+        def do_POST(self):
+            seen.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(500 if seen[-1]["input"] == "fail" else 200); self.end_headers()
+            audio = SILENCE + SPEECH
+            for i in range(0, len(audio), 1001):
+                self.wfile.write(audio[i:i + 1001]); self.wfile.flush()
+
+        def log_message(self, *_): pass
+
+    return serve(ThreadingHTTPServer(("127.0.0.1", 0), H)), seen
+
+
+def serve(server):
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+    return server
+
+
+@pytest.fixture
+def world(tmp_path):
+    kokoro, kseen = backend(["af_heart", "bm_daniel"])
+    lfm3, lseen = backend(["female", "male"])
+    voices = vs.Voices({"kokoro": kokoro.server_port, "lfm3": lfm3.server_port}, tmp_path / "s/voice.txt",
+                       "lfm3-female", "bm_daniel")
+    server = serve(vs.make_server(0, voices))
+    server.voices, server.kseen, server.lseen, server.lfm3 = voices, kseen, lseen, lfm3
+    yield server
+    for s in (server, kokoro, lfm3):
+        s.shutdown(); s.server_close()
+
+
+def call(server, path, body=None):
+    data = json.dumps(body).encode() if body is not None else None
+    with urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}{path}", data) as r:
+        return r.read()
+
+
+def test_lists_voices_and_defaults(world):
+    assert json.loads(call(world, "/voice")) == {
+        "voice": "lfm3-female", "voices": ["bm_daniel", "lfm3-female", "lfm3-male"]}
+
+
+def test_current_voice_follows_the_setting(world):
+    speak = lambda voice: call(world, "/v1/audio/speech", {"input": "Hi.", "voice": voice, "response_format": "pcm"})
+    speak("current")
+    assert world.lseen[-1] == {"model": "lfm3-audio-2b", "language": "en-gb", "input": "Hi.", "voice": "female",
+                               "response_format": "pcm"}
+    call(world, "/voice", {"voice": "lfm3-male"})
+    speak("current")
+    assert world.lseen[-1]["voice"] == "male"
+    assert world.voices.state.read_text() == "lfm3-male\n"
+    speak("bm_daniel")  # a voice asked for by name doesn't depend on it
+    assert world.kseen[-1]["voice"] == "bm_daniel"
+
+
+def test_unknown_voice_is_refused_and_changes_nothing(world):
+    with pytest.raises(urllib.error.HTTPError) as e:
+        call(world, "/voice", {"voice": "nope"})
+    assert e.value.code == 404 and "lfm3-male" in e.value.read().decode()
+    assert world.voices.current() == "lfm3-female"
+
+
+@pytest.mark.parametrize("body", [{}, [], {"input": "x", "response_format": "mp3"}])
+def test_bad_requests(world, body):
+    with pytest.raises(urllib.error.HTTPError) as e:
+        call(world, "/v1/audio/speech", body)
+    assert e.value.code == 400
+
+
+def test_fallback_when_the_server_fails_or_is_gone(world):
+    call(world, "/v1/audio/speech", {"input": "Hi.", "voice": "current"})
+    assert not world.kseen
+    world.lfm3.shutdown(); world.lfm3.server_close()
+    assert len(call(world, "/v1/audio/speech", {"input": "Hi.", "voice": "current", "response_format": "pcm"}))
+    assert world.kseen[-1]["voice"] == "bm_daniel"
+    with pytest.raises(urllib.error.HTTPError) as e:
+        call(world, "/v1/audio/speech", {"input": "fail", "voice": "current"})
+    assert e.value.code == 502
+
+
+def test_silence_is_cut_only_before_a_reply(world):
+    speak = lambda: call(world, "/v1/audio/speech", {"input": "Hi.", "response_format": "pcm"})
+    assert speak() == bytes(vs.KEEP * 2) + SPEECH
+    assert speak() == SILENCE + SPEECH  # the first is still playing
+
+
+def test_trim_start():
+    trim = lambda *chunks: b"".join(vs.trim_start(chunks))
+    assert trim(SPEECH) == SPEECH
+    assert trim(b"") == b""
+    assert trim(bytes(100)) == bytes(100)  # nothing but silence stays as it is
+    assert len(trim(bytes(vs.MAX_CUT * 2), bytes(1000))) == vs.KEEP * 2 + 1000  # stops looking
+
+
+def test_halo_voice(world, monkeypatch, capsys, tmp_path):
+    conf = tmp_path / "models.toml"
+    conf.write_text(f'[services.voices]\ndescription="v"\ndevice="cpu"\nport={world.server_port}\n'
+                    'health="/ready"\ncommand=["x"]\n')
+    halo = lambda *a: cli.main(["--config", str(conf), *a])
+    assert halo("voice", "lfm3-male") == 0
+    assert halo("voice") == 0
+    assert "* lfm3-male" in capsys.readouterr().out
+    assert halo("voice", "nope") == 2
+    assert "available: bm_daniel" in capsys.readouterr().err
+    assert halo("_names", "voices") == 0
+    assert "lfm3-female:" in capsys.readouterr().out

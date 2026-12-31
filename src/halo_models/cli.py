@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -169,6 +171,33 @@ def cmd_status(cfg: Config, a) -> int:
     return 0
 
 
+def voice(cfg: Config, name: str | None = None) -> dict:
+    """The current voice and those available; with a name, change it."""
+    svc = cfg.services.get("voices")
+    if not svc:
+        raise ConfigError("there is no `voices` service in the config")
+    data = json.dumps({"voice": name}).encode() if name else None
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{svc.port}/voice", data, timeout=10) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise ConfigError(json.load(e).get("error", str(e))) from e
+    except OSError as e:
+        raise ConfigError("the voice server isn't running: `halo up voices`") from e
+
+
+def cmd_voice(cfg: Config, a) -> int:
+    if a.name:
+        print(f"Voice: {voice(cfg, a.name)['voice']}")
+        return 0
+    now = voice(cfg)
+    for name in now["voices"]:
+        print(f"{'*' if name == now['voice'] else ' '} {name}")
+    if now["voice"] not in now["voices"]:
+        print(f"\nThe current voice, {now['voice']}, isn't available, so the fallback speaks.")
+    return 0
+
+
 def cmd_logs(cfg: Config, a) -> int:
     svc = cfg.resolve([a.name])[0]
     args = ["journalctl", "--user", "-u", svc.unit, "-n", str(a.lines), "--no-pager"]
@@ -207,6 +236,10 @@ def cmd_extension(cfg: Config, a) -> int:
 
 def cmd_names(cfg: Config, a) -> int:
     """Names for completions/_halo, one `name:description` per line (zsh's _describe format)."""
+    if a.kind == "voices":
+        for name in voice(cfg)["voices"]:
+            print(f"{name}:voice")
+        return 0
     names = {s.name: s.description for s in cfg.services.values() if a.kind != "llms" or s.group == "llm"}
     if a.kind == "all":
         names |= {prof: f"profile: {', '.join(members)}" for prof, members in cfg.profiles.items()}
@@ -230,6 +263,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("name"); s.set_defaults(fn=cmd_switch)
     s = sub.add_parser("status", help="show every service, its state and health")
     s.set_defaults(fn=cmd_status)
+    s = sub.add_parser("voice", help="show the voices, or change the one apps get as \"current\"")
+    s.add_argument("name", nargs="?"); s.set_defaults(fn=cmd_voice)
     s = sub.add_parser("logs", help="show a service's log (journalctl)")
     s.add_argument("name"); s.add_argument("-f", "--follow", action="store_true")
     s.add_argument("-n", "--lines", type=int, default=100); s.set_defaults(fn=cmd_logs)
@@ -251,7 +286,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(fn=cmd_extension)
     # For shell completion; without help= it stays out of `halo --help`.
     s = sub.add_parser("_names")
-    s.add_argument("kind", choices=["all", "services", "llms"]); s.set_defaults(fn=cmd_names)
+    s.add_argument("kind", choices=["all", "services", "llms", "voices"]); s.set_defaults(fn=cmd_names)
     return p
 
 

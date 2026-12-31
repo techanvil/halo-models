@@ -92,6 +92,7 @@ one session, a conversation made of Python source, and speech-to-text and Kokoro
 - Cached turns start in 0.1-0.3 s. Losing the cache is the main cost of a long context: a restart does it, and requests that changed `reasoning_effort` re-read a large part or all of the conversation.
 - `--cache-disk` avoids that for restarts; it's set for `qwen4-uncensored-gufo` in `models.local.toml` (64 GiB), not for `qwen4`. A 47k-token conversation took 16 s to read cold, and 0.6 s for a whole reply after a restart (2026-12-31).
 - Gufo v0.45.0 holds at most 128 checkpoints in RAM, about two per request across all conversations, and this can't be configured ([PR #2698](https://github.com/gufo-org/gufo/pull/2698) would raise it). Qwen4 reached it with 15 of 34 GB used. The limit doesn't apply to the disk cache.
+  - TODO: when updating Gufo, check whether PR #2698 (open and unreviewed on 2026-12-31) or something like it has been released. `snapshot_entries=` in the server's startup log shows the limit in use.
 - OpenCode's own limit is in `opencode/opencode.jsonc`; keep it no higher than `--context`.
 
 ### Flash-Next

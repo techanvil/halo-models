@@ -90,6 +90,8 @@ one session, a conversation made of Python source, and speech-to-text and Kokoro
 - The 274k-538k re-read times are sums of stages; the others are single reads.
 - It recalled every planted fact, and every combination of two, at all sizes. That was an easy test and says nothing about coding quality in long conversations.
 - Cached turns start in 0.1-0.3 s. Losing the cache is the main cost of a long context: a restart does it, and requests that changed `reasoning_effort` re-read a large part or all of the conversation.
+- `--cache-disk` avoids that for restarts; it's set for `qwen4-uncensored-gufo` in `models.local.toml` (64 GiB), not for `qwen4`. A 47k-token conversation took 16 s to read cold, and 0.6 s for a whole reply after a restart (2026-12-31).
+- Gufo v0.45.0 holds at most 128 checkpoints in RAM, about two per request across all conversations, and this can't be configured ([PR #2698](https://github.com/gufo-org/gufo/pull/2698) would raise it). Qwen4 reached it with 15 of 34 GB used. The limit doesn't apply to the disk cache.
 - OpenCode's own limit is in `opencode/opencode.jsonc`; keep it no higher than `--context`.
 
 ### Flash-Next
@@ -121,7 +123,7 @@ original model, one session, Python source, and Qwen4, speech-to-text and Kokoro
 
 - That's about 8 times as long as Qwen4 takes at a similar size (81 s for 274k). Reading slows as the conversation grows: 569 t/s for the first 67k tokens, about 330 t/s between 135k and 261k.
 - It recalled all five planted facts at each size, with the same caveat as above.
-- Stopping or switching Muse loses its cache, so resuming a long session means a full re-read.
+- `--cache-disk` (set in `models.local.toml` for `muse-glimmer` only) keeps conversations across restarts. A 43k-token one took 73 s to read cold, and 1.3 s for a whole reply after a restart (2026-12-31). Without it, stopping or switching Muse means a full re-read. The disk limit is set to 64 GiB with `--cache-disk-bytes` (default 8); that conversation used 0.3-0.7 GB.
 - 524,288 is untested. It would take well over 20 minutes, as the second half reads more slowly than the first.
 
 ## Muse Glimmer 1.5

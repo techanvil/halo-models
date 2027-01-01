@@ -73,6 +73,7 @@ Times are to the first audible sound for short and long sentences, with the LLM 
 | Qwen3-TTS cloning an OmniVoice recording | 0.10-0.53 s | 4x | 42-48 t/s | 7.4 GB | female 0.4, male 1.6 |
 
 - **LFM3 starts each reply with 0.2-0.3 s of silence.** `voices` cuts it, but only before a reply: between sentences it serves as the pause.
+- **LFM3 misreads times in digits:** 23 of 40 came out wrong ("4:26 PM" as "four six PM"), and none of 120 in words, going by Qwen3-ASR (2027-01-01). So `voices` spells times out.
 - **LFM3's male voice drifts** between sentences. A fixed `seed` changes how much: 2 was the best of five (2.6 semitones). `voices` doesn't set one.
 - **OmniVoice can't be sped up by splitting:** even "Sure," takes 0.7 s. To use a voice of its own making, record a sentence or two and clone it with `tts-clone`. Its weights are for non-commercial use only.
 - **Voices from a description:** given the same four British descriptions, the user preferred VoxCPM2 to Qwen3-TTS VoiceDesign, and cloning them with `tts-clone` mostly kept the accent. VoxCPM2 sometimes adds words (its extension's README), so `halo voice create` checks each take. OmniVoice only takes fixed attributes, not free descriptions.

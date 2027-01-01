@@ -107,6 +107,23 @@ def test_silence_is_cut_only_before_a_reply(world):
     assert speak() == SILENCE + SPEECH  # the first is still playing
 
 
+@pytest.mark.parametrize("text, said", [
+    ("4:26 PM", "four twenty-six PM"),
+    ("It's 04:06 a.m. now", "It's four oh six AM. now"),
+    ("Open 7am to 12:30pm.", "Open seven AM to twelve thirty PM."),
+    ("At 4:00 PM, or 4:00.", "At four PM, or four o'clock."),
+    ("16:00, 17:45 and 00:00", "sixteen hundred, seventeen forty-five and midnight"),
+    ("I am 7. Lap 1:02:03, 25:10, 4:5, 3.5 and 10:30.5", "I am 7. Lap 1:02:03, 25:10, 4:5, 3.5 and 10:30.5"),
+])
+def test_times_are_spelled_out(text, said):
+    assert vs.spell_times(text) == said
+
+
+def test_voices_get_times_in_words(world):
+    call(world, "/v1/audio/speech", {"input": "4:25 PM", "voice": "current"})
+    assert world.lseen[-1]["input"] == "four twenty-five PM"
+
+
 def test_trim_start():
     trim = lambda *chunks: b"".join(vs.trim_start(chunks))
     assert trim(SPEECH) == SPEECH

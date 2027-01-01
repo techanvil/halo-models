@@ -13,7 +13,7 @@ which one is current, so apps can ask for the voice "current" and follow `halo v
 
 Servers given with --service run only while the current voice needs them: changing the voice starts one and
 stops the others. If a voice's server isn't running or fails, --fallback speaks instead. The silence before a
-reply is cut.
+reply is cut, and times are spelled out.
 usage: python -I -m halo_models.voice_server --port 8089 --backend kokoro=8085 --backend lfm3=8088
            --service lfm3=tts-lfm3 --voices DIR --state FILE --default VOICE --fallback VOICE
            --transcribe 8081 --cleaner DIR   (binds 127.0.0.1)
@@ -37,6 +37,13 @@ KINDS = {
 QUIET = 200  # of 32767; anything louder counts as speech
 KEEP = int(0.06 * RATE)  # samples kept before it, for soft first consonants
 MAX_CUT = RATE  # give up looking after a second
+
+
+ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+        "seventeen eighteen nineteen").split()
+TENS = ("twenty", "thirty", "forty", "fifty")
+TIME = re.compile(r"(?<![\d:.,])(?:([01]?\d|2[0-3]):([0-5]\d)(?![\d:]|[.,]\d)|(1[0-2]|0?[1-9])(?=\s?[ap]\.?m\b))"
+                  r"(?:\s?([ap])\.?m\b)?", re.I)
 
 
 class Unavailable(Exception):
@@ -64,6 +71,25 @@ def trim_start(chunks):
         yield bytes(buf[max(0, (looked if first is None else first) - KEEP) * 2:])
     if not found and buf:
         yield bytes(buf)
+
+
+def number(n):
+    """A number below 60 in words."""
+    return ONES[n] if n < 20 else TENS[n // 10 - 2] + (f"-{ONES[n % 10]}" if n % 10 else "")
+
+
+def spell_times(text):
+    """Write times as words: LFM3 misreads more than half of those in digits ("4:26 PM" as "four six PM")."""
+    def spell(m):
+        hour, minute, half = int(m[1] or m[3]), int(m[2] or 0), m[4]
+        if minute:
+            said = f"{number(hour)} {'oh ' if minute < 10 else ''}{number(minute)}"
+        elif half:
+            said = number(hour)
+        else:
+            said = "midnight" if hour == 0 else f"{number(hour)} {'hundred' if hour > 12 else "o'clock"}"
+        return said + (f" {half.upper()}M" if half else "")
+    return TIME.sub(spell, text)
 
 
 def words(text):
@@ -275,7 +301,7 @@ class Voices:
         if voice not in self._known:
             raise Unavailable(f"voice {voice!r} is not available")
         kind, name = self._known[voice]
-        body = {**KINDS[kind]["extra"], "input": text, "voice": name, "response_format": "pcm"}
+        body = {**KINDS[kind]["extra"], "input": spell_times(text), "voice": name, "response_format": "pcm"}
         return urllib.request.urlopen(urllib.request.Request(
             f"http://127.0.0.1:{self.backends[kind]}/v1/audio/speech", json.dumps(body).encode(),
             {"Content-Type": "application/json"}), timeout=20)

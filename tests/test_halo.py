@@ -195,22 +195,39 @@ def test_status_lists_inactive_last(monkeypatch, capsys):
     from types import SimpleNamespace as NS
     from halo_models import cli
     states = {"a": "inactive", "b": "active", "c": "failed", "d": "inactive", "e": "active"}
-    svcs = {n: NS(name=n, port=i, device="gpu", npu_contexts=0, description="x" * 200)
+    svcs = {n: NS(name=n, port=9 - i, device="gpu", npu_contexts=0, description="x" * 200)
             for i, n in enumerate(states)}
     monkeypatch.setattr(cli, "unit_state", lambda s: states[s.name])
     monkeypatch.setattr(cli, "healthy", lambda s: True)
     monkeypatch.setattr(cli, "port_open", lambda p: False)
     monkeypatch.setattr(cli, "gpu_memory", lambda: "?")
-    cli.cmd_status(NS(services=svcs, npu_contexts=3), None)
+    monkeypatch.setattr(cli, "service_memory", lambda s: {"b": 1, "c": None, "e": 2}[s.name] * 2**30)
+    cfg = NS(services=svcs, npu_contexts=3)
+    cli.cmd_status(cfg, NS(sort=None))
     lines = capsys.readouterr().out.splitlines()
     assert [ln[0] for ln in lines[1:6]] == ["b", "c", "e", "a", "d"]
     assert all(ln.endswith("x" * 200) for ln in lines[1:6])  # whole when piped
+    for sort, order in (("memory", "ebcad"), ("name", "bcead"), ("port", "ecbda")):
+        cli.cmd_status(cfg, NS(sort=sort))
+        assert "".join(ln[0] for ln in capsys.readouterr().out.splitlines()[1:6]) == order
 
 
 def test_status_table_fits_the_terminal(monkeypatch):
     from halo_models import cli
     monkeypatch.delenv("NO_COLOR", raising=False)
-    rows = [("a", "active", ":1", "gpu", "ok", "x" * 200), ("b", "inactive", ":2", "gpu", "", "short")]
+    rows = [("a", "active", ":1", "gpu", "1.0 GiB", "ok", "x" * 200), ("b", "inactive", ":2", "gpu", "", "", "short")]
     _, a, b = cli.status_table(rows, 80)
     assert len(a) == 80 and a.endswith("…")
     assert b.startswith("\033[90m") and b.endswith("short\033[0m")
+
+
+def test_process_gpu_memory_counts_each_client_once(tmp_path):
+    fds = tmp_path / "42" / "fdinfo"
+    fds.mkdir(parents=True)
+    client = "pos:\t0\ndrm-client-id:\t{}\ndrm-pdev:\t0000:c3:00.0\ndrm-resident-vram:\t{}\ndrm-resident-gtt:\t{}\n"
+    (fds / "3").write_text(client.format(7, "512 KiB", "3 MiB"))
+    (fds / "4").write_text(client.format(7, "512 KiB", "3 MiB"))
+    (fds / "5").write_text(client.format(8, "0", "1 MiB"))
+    (fds / "6").write_text("pos:\t0\nflags:\t02\n")
+    assert cli.process_gpu_memory("42", tmp_path) == 4 * 2**20 + 512 * 2**10
+    assert cli.process_gpu_memory("43", tmp_path) == 0

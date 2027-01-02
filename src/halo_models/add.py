@@ -488,7 +488,7 @@ def add(cfg: Config, spec: str, name: str | None = None, context: int | None = N
 
     label = "Gufo" if on_gufo else "llama.cpp"
     model_title = title if weights.quant.lower() == title.lower() else f"{title} {weights.quant}"
-    block = render(name, f"{model_title} on {label} (~{size / 1e9:.0f} GB)",
+    block = render(name, f"{model_title} on {label} (~{size / 1e9:.0f} GB weights)",
                    f"{repo.id}:{weights.quant}", command, on_gufo, size)
     print(f"\n{block}")
     if dry_run:

@@ -20,7 +20,7 @@ _halo() {
     'down:stop services or profiles (default\: all running)'
     'restart:stop and start again'
     'switch:replace the running LLM with another'
-    'status:show every service, its state and health'
+    'status:show every service, its state, memory and health'
     'voice:show the voices, change the current one, or make one'
     'logs:show the log of a service'
     'unit:print the systemd unit a service would get'
@@ -68,7 +68,7 @@ _halo() {
             '--dry-run[show what would be added, change nothing]' \
             '1:Hugging Face owner/repo\:quant' ;;
         extension) _arguments $help '1:extension name, or update' ;;
-        status) _arguments $help ;;
+        status) _arguments $help '--sort[order by]:column:(name port memory)' ;;
         code) _files ;;
       esac ;;
   esac

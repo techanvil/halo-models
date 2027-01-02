@@ -78,6 +78,38 @@ def gpu_memory() -> str:
     return "unknown"
 
 
+def process_gpu_memory(pid: str, proc: Path = Path("/proc")) -> int:
+    """Bytes of GPU memory (VRAM and GTT) a process holds, from the kernel's DRM fdinfo."""
+    clients = {}  # several descriptors can share one client, whose memory counts once
+    try:
+        for f in (proc / pid / "fdinfo").iterdir():
+            try:
+                info = dict(ln.split(":", 1) for ln in f.read_text().splitlines() if ":" in ln)
+            except OSError:  # closed meanwhile
+                continue
+            if "drm-client-id" in info:
+                sizes = [info.get(f"drm-resident-{r}", "0").split() for r in ("vram", "gtt")]
+                clients[info.get("drm-pdev"), info["drm-client-id"]] = sum(
+                    int(n) * {"KiB": 2**10, "MiB": 2**20}.get("".join(unit), 1) for n, *unit in sizes)
+    except OSError:  # the process is gone
+        pass
+    return sum(clients.values())
+
+
+def service_memory(svc: Service) -> int | None:
+    """Bytes of GPU memory plus ordinary RAM of a running service, without the file cache, which the kernel can reclaim."""
+    group = systemctl("show", "-p", "ControlGroup", "--value", svc.unit, check=False).stdout.strip()
+    if not group:
+        return None
+    cgroup = Path("/sys/fs/cgroup") / group.lstrip("/")
+    try:
+        ram = int(dict(ln.split() for ln in (cgroup / "memory.stat").read_text().splitlines())["anon"])
+        pids = (cgroup / "cgroup.procs").read_text().split()
+    except (OSError, KeyError):
+        return None
+    return ram + sum(process_gpu_memory(p) for p in pids)
+
+
 # --- commands ---
 
 def start(cfg: Config, wanted: list[Service]) -> int:
@@ -151,12 +183,12 @@ def cmd_switch(cfg: Config, a) -> int:
 
 def status_table(rows: list[tuple], columns: int | None) -> list[str]:
     """The lines of the status table. On a terminal of `columns`, cut descriptions to fit and dim what is inactive."""
-    heads = ("SERVICE", "STATE", "PORT", "DEVICE", "HEALTH", "DESCRIPTION")
-    widths = [max(len(r[i]) for r in [heads, *rows]) for i in range(5)]
+    heads = ("SERVICE", "STATE", "PORT", "DEVICE", "MEMORY", "HEALTH", "DESCRIPTION")
+    widths = [max(len(r[i]) for r in [heads, *rows]) for i in range(6)]
     lines = []
     for r in [heads, *rows]:
         left = "  ".join(c.ljust(w) for c, w in zip(r, widths)) + "  "
-        text = r[5]
+        text = r[6]
         if columns:
             room = max(columns - len(left), 20)
             if len(text) > room:
@@ -168,12 +200,20 @@ def status_table(rows: list[tuple], columns: int | None) -> list[str]:
     return lines
 
 
+SORT_KEYS = {
+    "name": lambda svc, memory: svc.name,
+    "port": lambda svc, memory: svc.port,
+    "memory": lambda svc, memory: -(memory or 0),  # largest first
+}
+
+
 def cmd_status(cfg: Config, a) -> int:
-    rows = []
+    found = []  # (service, memory, table row)
     npu_used = 0
     for svc in cfg.services.values():
-        state = unit_state(svc)
+        state, memory = unit_state(svc), None
         if state == "active":
+            memory = service_memory(svc)
             npu_used += svc.npu_contexts
             health = "ok" if healthy(svc) else "not ready"
         elif port_open(svc.port) and not any(
@@ -181,8 +221,12 @@ def cmd_status(cfg: Config, a) -> int:
             state, health = "-", "port used outside halo"
         else:
             health = ""
-        rows.append((svc.name, state, f":{svc.port}", svc.device, health, svc.description))
-    rows.sort(key=lambda r: r[1] == "inactive")  # stable: config order within each group
+        size = "" if memory is None else f"{memory / 2**30:.1f} GiB"
+        found.append((svc, memory, (svc.name, state, f":{svc.port}", svc.device, size, health, svc.description)))
+    if a.sort:
+        found.sort(key=lambda f: SORT_KEYS[a.sort](f[0], f[1]))
+    rows = [row for _, _, row in found]
+    rows.sort(key=lambda r: r[1] == "inactive")  # stable: keeps the order above within each group
     print("\n".join(status_table(rows, shutil.get_terminal_size().columns if sys.stdout.isatty() else None)))
     print(f"\nNPU contexts in use: {npu_used} of {cfg.npu_contexts}    GPU memory in use: {gpu_memory()}")
     return 0
@@ -325,7 +369,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("names", nargs="+"); s.set_defaults(fn=cmd_restart)
     s = sub.add_parser("switch", help="replace the running LLM with another")
     s.add_argument("name"); s.set_defaults(fn=cmd_switch)
-    s = sub.add_parser("status", help="show every service, its state and health")
+    s = sub.add_parser("status", help="show every service, its state, memory and health")
+    s.add_argument("--sort", choices=list(SORT_KEYS),
+                   help="order by this, memory largest first; inactive services stay last (default: config order)")
     s.set_defaults(fn=cmd_status)
     s = sub.add_parser("voice", help="show the voices, change the current one, or make one from a description")
     s.add_argument("name", nargs="?", metavar="NAME | create | remove"); s.add_argument("args", nargs="*")
